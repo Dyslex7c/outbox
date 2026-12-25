@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, describe, it } from "node:test";
 import type { Pool } from "pg";
 import { runMigrations } from "../src/db/migrate";
@@ -15,10 +17,16 @@ import {
   listSourcesWithStats,
   replayDeliveriesBySelection,
 } from "../src/lib/queries";
+import { OutboxWorker } from "../worker";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 describe("Outbox Phase 2 query and API backing logic", () => {
   let pool: Pool;
   let ordersId: string;
+  let analyticsId: string;
 
   before(async () => {
     pool = createPool(undefined, 5);
@@ -35,6 +43,9 @@ describe("Outbox Phase 2 query and API backing logic", () => {
     await pool.query(
       "DELETE FROM endpoints WHERE slug IS NULL OR slug NOT IN ('orders-app', 'analytics-job', 'warehouse-sync')",
     );
+    await pool.query(
+      "UPDATE endpoints SET is_simulated = true, simulator_mode = 'healthy', consecutive_failures = 0, recovery_mode = false, max_concurrency = 4, max_attempts = 6, timeout_ms = 10000 WHERE slug IN ('orders-app', 'analytics-job', 'warehouse-sync')",
+    );
     await seedDatabase(pool);
     await pool.end();
   });
@@ -49,8 +60,12 @@ describe("Outbox Phase 2 query and API backing logic", () => {
     await pool.query(
       "DELETE FROM endpoints WHERE slug IS NULL OR slug NOT IN ('orders-app', 'analytics-job', 'warehouse-sync')",
     );
+    await pool.query(
+      "UPDATE endpoints SET is_simulated = true, simulator_mode = 'healthy', consecutive_failures = 0, recovery_mode = false, max_concurrency = 4, max_attempts = 6, timeout_ms = 10000 WHERE slug IN ('orders-app', 'analytics-job', 'warehouse-sync')",
+    );
     const seeded = await seedDatabase(pool);
     ordersId = seeded.endpoints.find((e) => e.slug === "orders-app")!.id;
+    analyticsId = seeded.endpoints.find((e) => e.slug === "analytics-job")!.id;
   });
 
   it("caps event detail body preview at 64 KB and redacts sensitive headers", async () => {
@@ -137,16 +152,147 @@ describe("Outbox Phase 2 query and API backing logic", () => {
       pool,
     });
     assert.equal(replayed.replayed, 2);
+    assert.deepEqual(replayed.pacedEndpointIds, [ordersId]);
 
-    const afterRows = await pool.query<{ status: string; attempt_count: number }>(
-      "SELECT status, attempt_count FROM deliveries WHERE id = ANY($1::uuid[])",
+    const afterRows = await pool.query<{
+      status: string;
+      attempt_count: number;
+      recovery_pending: boolean;
+    }>(
+      "SELECT status, attempt_count, recovery_pending FROM deliveries WHERE id = ANY($1::uuid[])",
       [filtered.items.map((i) => i.id)],
     );
-    assert.ok(afterRows.rows.every((r) => r.status === "pending" && r.attempt_count === 3));
+    assert.ok(
+      afterRows.rows.every(
+        (r) =>
+          r.status === "pending" &&
+          r.attempt_count === 3 &&
+          r.recovery_pending === true,
+      ),
+    );
+
+    const ordersEp = await pool.query<{ recovery_mode: boolean }>(
+      "SELECT recovery_mode FROM endpoints WHERE id = $1",
+      [ordersId],
+    );
+    assert.equal(ordersEp.rows[0].recovery_mode, true);
 
     const epStats = await listEndpointsWithStats({ batchId, pool });
     const ordersStats = epStats.find((e) => e.id === ordersId)!;
     assert.equal(ordersStats.batch?.total, 5);
+  });
+
+  it("paces bulk replays sequentially (one at a time) using recovery_mode and leaves single-row replays unthrottled", async () => {
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    let receivedCount = 0;
+
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", async () => {
+        inFlight += 1;
+        if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+        receivedCount += 1;
+        await sleep(60);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"ok":true}');
+        inFlight -= 1;
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      await pool.query(
+        "UPDATE endpoints SET is_simulated = false, url = $2, max_concurrency = 4 WHERE id = $1",
+        [ordersId, `http://127.0.0.1:${port}/webhook`],
+      );
+
+      for (let i = 0; i < 4; i += 1) {
+        await ingestWebhook({
+          sourceSlug: "stripe",
+          headers: { "content-type": "application/json" },
+          rawBody: Buffer.from(
+            JSON.stringify({
+              id: `evt_pace_${i}`,
+              type: "order.paid",
+              data: { object: { customer: `cus_p_${i}` } },
+            }),
+          ),
+          pool,
+        });
+      }
+
+      // Mark all 4 Orders deliveries as held and 1 Analytics delivery as held.
+      const ordersDeliveries = await pool.query<{ id: string }>(
+        "SELECT id FROM deliveries WHERE endpoint_id = $1 ORDER BY created_at ASC",
+        [ordersId],
+      );
+      const analyticsDelivery = await pool.query<{ id: string }>(
+        "SELECT id FROM deliveries WHERE endpoint_id = $1 ORDER BY created_at ASC LIMIT 1",
+        [analyticsId],
+      );
+      await pool.query(
+        "UPDATE deliveries SET status = 'held', attempt_count = 1 WHERE id = ANY($1::uuid[])",
+        [[...ordersDeliveries.rows.map((r) => r.id), analyticsDelivery.rows[0].id]],
+      );
+
+      const bulkRes = await replayDeliveriesBySelection({
+        deliveryIds: [
+          ...ordersDeliveries.rows.map((r) => r.id),
+          analyticsDelivery.rows[0].id,
+        ],
+        pool,
+      });
+      assert.equal(bulkRes.replayed, 5);
+      // Only Orders (>1 row) enters recovery_mode; single Analytics row does not.
+      assert.deepEqual(bulkRes.pacedEndpointIds, [ordersId]);
+
+      const epModes = await pool.query<{ id: string; recovery_mode: boolean }>(
+        "SELECT id, recovery_mode FROM endpoints WHERE id = ANY($1::uuid[])",
+        [[ordersId, analyticsId]],
+      );
+      assert.equal(epModes.rows.find((r) => r.id === ordersId)?.recovery_mode, true);
+      assert.equal(epModes.rows.find((r) => r.id === analyticsId)?.recovery_mode, false);
+
+      // Run a high-concurrency worker targeting Orders; recovery_mode must serialize to maxConcurrent === 1.
+      const worker = new OutboxWorker({
+        workerId: "bulk-pace-worker",
+        pool,
+        allowPrivateHosts: true,
+        endpointIds: [ordersId],
+        maxInFlight: 8,
+        pollMs: 20,
+      });
+      const loop = worker.start();
+      try {
+        const deadline = Date.now() + 5_000;
+        while (Date.now() < deadline) {
+          const done = await pool.query<{ cnt: string }>(
+            "SELECT COUNT(*)::text AS cnt FROM deliveries WHERE endpoint_id = $1 AND status = 'delivered'",
+            [ordersId],
+          );
+          if (Number(done.rows[0].cnt) === 4) break;
+          await sleep(25);
+        }
+      } finally {
+        worker.stop();
+        await loop;
+      }
+
+      assert.equal(receivedCount, 4);
+      assert.equal(maxConcurrent, 1);
+
+      const epAfter = await pool.query<{ recovery_mode: boolean }>(
+        "SELECT recovery_mode FROM endpoints WHERE id = $1",
+        [ordersId],
+      );
+      assert.equal(epAfter.rows[0].recovery_mode, false);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      );
+    }
   });
 
   it("creates new event sources and simulated subscribers with subscriptions", async () => {

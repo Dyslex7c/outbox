@@ -254,6 +254,10 @@ export async function listDeliveries(
  * Bulk replays deliveries matching either explicit deliveryIds or a filter set.
  * Never inserts duplicate delivery rows and never resets monotonic attempt_count.
  * Skips unexpired leased rows so active worker attempts are not corrupted.
+ *
+ * When 2+ rows are replayed for the same endpoint, reuses outage recovery pacing
+ * (recovery_pending = true + endpoints.recovery_mode = true) so the worker drains
+ * that endpoint strictly one delivery at a time instead of slamming it in parallel.
  */
 export async function replayDeliveriesBySelection(
   input: {
@@ -262,7 +266,7 @@ export async function replayDeliveriesBySelection(
     filter?: DeliveryListFilter;
     pool?: Pool;
   },
-): Promise<{ replayed: number; deliveryIds: string[] }> {
+): Promise<{ replayed: number; deliveryIds: string[]; pacedEndpointIds: string[] }> {
   const pool = input.pool ?? getPool();
   const clauses: string[] = [
     `(d.status <> 'leased' OR d.locked_until < now())`,
@@ -272,7 +276,7 @@ export async function replayDeliveriesBySelection(
   if (input.deliveryIds && input.deliveryIds.length > 0) {
     const validIds = input.deliveryIds.filter(isUuid);
     if (validIds.length === 0) {
-      return { replayed: 0, deliveryIds: [] };
+      return { replayed: 0, deliveryIds: [], pacedEndpointIds: [] };
     }
     values.push(validIds);
     clauses.push(`d.id = ANY($${values.length}::uuid[])`);
@@ -290,27 +294,86 @@ export async function replayDeliveriesBySelection(
     throw new Error("Provide deliveryIds or set allMatching=true");
   }
 
-  const res = await pool.query<{ id: string }>(
-    `UPDATE deliveries d
-     SET status = 'pending',
-         attempts_remaining = e.max_attempts,
-         next_attempt_at = now(),
-         locked_by = NULL,
-         locked_until = NULL,
-         lease_token = NULL,
-         updated_at = now()
-     FROM endpoints e, webhook_events w
-     WHERE e.id = d.endpoint_id
-       AND w.id = d.webhook_event_id
-       AND ${clauses.join(" AND ")}
-     RETURNING d.id`,
-    values,
-  );
+  const whereSql = clauses.join(" AND ");
 
-  return {
-    replayed: res.rowCount ?? 0,
-    deliveryIds: res.rows.map((r) => r.id),
-  };
+  return withTransaction(async (client) => {
+    // Lock target endpoints first to match global endpoints -> deliveries lock ordering.
+    const matchedEndpointsRes = await client.query<{ endpoint_id: string }>(
+      `SELECT DISTINCT d.endpoint_id
+       FROM deliveries d
+       JOIN webhook_events w ON w.id = d.webhook_event_id
+       WHERE ${whereSql}
+       ORDER BY d.endpoint_id ASC`,
+      values,
+    );
+
+    if (matchedEndpointsRes.rowCount === 0) {
+      return { replayed: 0, deliveryIds: [], pacedEndpointIds: [] };
+    }
+
+    const candidateEndpointIds = matchedEndpointsRes.rows.map((r) => r.endpoint_id);
+    await client.query(
+      `SELECT id FROM endpoints WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`,
+      [candidateEndpointIds],
+    );
+
+    const res = await client.query<{ id: string; endpoint_id: string }>(
+      `UPDATE deliveries d
+       SET status = 'pending',
+           attempts_remaining = e.max_attempts,
+           next_attempt_at = now(),
+           locked_by = NULL,
+           locked_until = NULL,
+           lease_token = NULL,
+           updated_at = now()
+       FROM endpoints e, webhook_events w
+       WHERE e.id = d.endpoint_id
+         AND w.id = d.webhook_event_id
+         AND ${whereSql}
+       RETURNING d.id, d.endpoint_id`,
+      values,
+    );
+
+    // Group replayed rows by endpoint; bulk replays (> 1 row per endpoint)
+    // reuse outage recovery's sequential drain (recovery_mode + recovery_pending).
+    const idsByEndpoint = new Map<string, string[]>();
+    for (const row of res.rows) {
+      const list = idsByEndpoint.get(row.endpoint_id) ?? [];
+      list.push(row.id);
+      idsByEndpoint.set(row.endpoint_id, list);
+    }
+
+    const pacedEndpointIds: string[] = [];
+    const pacedDeliveryIds: string[] = [];
+    for (const [endpointId, ids] of idsByEndpoint) {
+      if (ids.length > 1) {
+        pacedEndpointIds.push(endpointId);
+        pacedDeliveryIds.push(...ids);
+      }
+    }
+
+    if (pacedEndpointIds.length > 0) {
+      await client.query(
+        `UPDATE deliveries
+         SET recovery_pending = true
+         WHERE id = ANY($1::uuid[])`,
+        [pacedDeliveryIds],
+      );
+      await client.query(
+        `UPDATE endpoints
+         SET recovery_mode = true,
+             updated_at = now()
+         WHERE id = ANY($1::uuid[])`,
+        [pacedEndpointIds],
+      );
+    }
+
+    return {
+      replayed: res.rowCount ?? 0,
+      deliveryIds: res.rows.map((r) => r.id),
+      pacedEndpointIds,
+    };
+  }, pool);
 }
 
 export interface EventDetailAttempt {
