@@ -1,0 +1,34 @@
+{
+  "name": "outbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build && esbuild worker.ts src/db/migrate.ts src/db/seed.ts --bundle --platform=node --format=esm --packages=external --outdir=dist",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "worker:dev": "tsx watch worker.ts",
+    "worker": "node dist/worker.js",
+    "db:migrate": "node dist/src/db/migrate.js",
+    "db:migrate:dev": "tsx src/db/migrate.ts",
+    "db:seed": "node dist/src/db/seed.js",
+    "db:seed:dev": "tsx src/db/seed.ts",
+    "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts"
+  },
+  "dependencies": {
+    "next": "^16.5.3",
+    "pg": "^8.14.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/pg": "^8.11.11",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

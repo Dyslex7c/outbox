@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: outbox-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: outbox
+      POSTGRES_PASSWORD: outbox_dev_password
+      POSTGRES_DB: outbox
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - outbox_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U outbox -d outbox"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  outbox_pgdata:
