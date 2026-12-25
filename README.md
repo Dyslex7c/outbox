@@ -2,7 +2,7 @@
 
 A calm, lightweight webhook reliability tool built with **Next.js (App Router, TypeScript)**, **PostgreSQL** as the durable message store/queue, and a standalone **`worker.ts`** delivery process.
 
-> **Status:** Phase 1 complete (schema, idempotent seed, raw-byte ingest, simulated receiver, standalone worker, outage detection/recovery, SSRF protection, header redaction, and automated tests). Web UI screens are planned for Phase 2.
+> **Status:** Phase 1 & Phase 2 complete (PostgreSQL schema, idempotent seed, raw-byte ingest, simulated receiver, standalone worker, outage detection/recovery, REST API routes, and 4 responsive UI screens at `/`, `/events`, `/events/[id]`, and `/simulator`).
 
 ## Architecture
 

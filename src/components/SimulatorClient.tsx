@@ -1,0 +1,829 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { EndpointWithStats, SourceWithStats } from "@/lib/queries";
+import type { Provider, SimulatorMode } from "@/lib/types";
+import { EndpointHealthBadge } from "./StatusBadge";
+import { formatLatency } from "./format";
+import { usePolling } from "./usePolling";
+
+const MODES: Array<{ value: SimulatorMode; label: string; activeCls: string }> = [
+  { value: "healthy", label: "Healthy", activeCls: "seg-btn-ok" },
+  { value: "error_500", label: "500", activeCls: "seg-btn-err" },
+  { value: "error_429", label: "429", activeCls: "seg-btn-err" },
+  { value: "slow_5s", label: "Slow 5s", activeCls: "seg-btn-warn" },
+];
+
+function buildSamplePayload(
+  provider: Provider,
+  index: number,
+  batchId: string,
+): { headers: Record<string, string>; body: string } {
+  const customerNum = String((index % 20) + 1).padStart(3, "0");
+  const customerId = `cust_${customerNum}`;
+  const eventUid = `${batchId.slice(0, 8)}_${String(index + 1).padStart(3, "0")}`;
+
+  if (provider === "stripe") {
+    return {
+      headers: {
+        "Content-Type": "application/json",
+        "X-Simulator-Batch": batchId,
+      },
+      body: JSON.stringify({
+        id: `evt_sim_${eventUid}`,
+        type: index % 3 === 0 ? "payment_intent.succeeded" : "invoice.paid",
+        created: Math.floor(Date.now() / 1000),
+        data: {
+          object: {
+            customer: customerId,
+            amount_received: 1200 + (index % 15) * 450,
+            currency: "usd",
+            order_ref: `ord_${1000 + index}`,
+          },
+        },
+      }),
+    };
+  }
+
+  if (provider === "shopify") {
+    return {
+      headers: {
+        "Content-Type": "application/json",
+        "X-Simulator-Batch": batchId,
+        "X-Shopify-Webhook-Id": `sh_sim_${eventUid}`,
+        "X-Shopify-Topic": index % 2 === 0 ? "orders/paid" : "orders/fulfilled",
+      },
+      body: JSON.stringify({
+        id: `sh_ord_${1000 + index}`,
+        email: `${customerId}@example.com`,
+        total_price: (29 + (index % 12) * 14.5).toFixed(2),
+        customer: { id: customerId, email: `${customerId}@example.com` },
+      }),
+    };
+  }
+
+  if (provider === "github") {
+    return {
+      headers: {
+        "Content-Type": "application/json",
+        "X-Simulator-Batch": batchId,
+        "X-GitHub-Delivery": `gh_sim_${eventUid}`,
+        "X-GitHub-Event": "push",
+      },
+      body: JSON.stringify({
+        ref: "refs/heads/main",
+        sender: { login: customerId },
+        repository: { full_name: "acme-shop/storefront" },
+        commit_count: (index % 4) + 1,
+      }),
+    };
+  }
+
+  return {
+    headers: {
+      "Content-Type": "application/json",
+      "X-Simulator-Batch": batchId,
+      "Idempotency-Key": `gen_sim_${eventUid}`,
+    },
+    body: JSON.stringify({
+      event_id: `gen_sim_${eventUid}`,
+      event_type: "order.updated",
+      customer_id: customerId,
+      index,
+    }),
+  };
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function SimulatorClient({
+  initialEndpoints,
+  initialSources,
+}: {
+  initialEndpoints: EndpointWithStats[];
+  initialSources: SourceWithStats[];
+}) {
+  const [endpoints, setEndpoints] = useState<EndpointWithStats[]>(initialEndpoints);
+  const [sources, setSources] = useState<SourceWithStats[]>(initialSources);
+  const [origin, setOrigin] = useState<string>("");
+  const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [flippingId, setFlippingId] = useState<string | null>(null);
+  const [modeError, setModeError] = useState<string | null>(null);
+
+  // Burst test state
+  const [burstSourceSlug, setBurstSourceSlug] = useState<string>("rotate");
+  const [burstRunning, setBurstRunning] = useState(false);
+  const [burstBatchId, setBurstBatchId] = useState<string | null>(null);
+  const [burstSent, setBurstSent] = useState(0);
+  const [burstAccepted, setBurstAccepted] = useState(0);
+  const [burstFailed, setBurstFailed] = useState(0);
+  const [burstElapsedMs, setBurstElapsedMs] = useState(0);
+  const abortRef = useRef(false);
+
+  // Create subscriber form state
+  const [epName, setEpName] = useState("");
+  const [epSimulated, setEpSimulated] = useState(true);
+  const [epUrl, setEpUrl] = useState("");
+  const [epConcurrency, setEpConcurrency] = useState(4);
+  const [epMaxAttempts, setEpMaxAttempts] = useState(6);
+  const [epSourceIds, setEpSourceIds] = useState<string[]>(() =>
+    initialSources.map((s) => s.id),
+  );
+  const [epBusy, setEpBusy] = useState(false);
+  const [epMsg, setEpMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Create source form state
+  const [srcName, setSrcName] = useState("");
+  const [srcSlug, setSrcSlug] = useState("");
+  const [srcProvider, setSrcProvider] = useState<Provider>("generic");
+  const [srcSecret, setSrcSecret] = useState("");
+  const [srcEndpointIds, setSrcEndpointIds] = useState<string[]>(() =>
+    initialEndpoints.map((e) => e.id),
+  );
+  const [srcBusy, setSrcBusy] = useState(false);
+  const [srcMsg, setSrcMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+    return () => {
+      abortRef.current = true;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const epQuery = burstBatchId
+      ? `/api/endpoints?batchId=${encodeURIComponent(burstBatchId)}`
+      : "/api/endpoints";
+    const [epRes, srcRes] = await Promise.all([
+      fetch(epQuery, { cache: "no-store" }),
+      fetch("/api/sources", { cache: "no-store" }),
+    ]);
+    if (epRes.ok) {
+      const data = (await epRes.json()) as { endpoints: EndpointWithStats[] };
+      setEndpoints(data.endpoints);
+    }
+    if (srcRes.ok) {
+      const data = (await srcRes.json()) as { sources: SourceWithStats[] };
+      setSources(data.sources);
+    }
+  }, [burstBatchId]);
+
+  const { lastUpdated, markUpdated } = usePolling(refresh, burstRunning ? 1000 : 2500);
+
+  async function flipMode(endpointId: string, mode: SimulatorMode) {
+    setFlippingId(endpointId);
+    setModeError(null);
+    setEndpoints((prev) =>
+      prev.map((ep) =>
+        ep.id === endpointId ? { ...ep, simulator_mode: mode } : ep,
+      ),
+    );
+    try {
+      const res = await fetch(`/api/endpoints/${endpointId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ simulatorMode: mode }),
+      });
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        setModeError(data.error || "Failed to update simulator mode.");
+      }
+      await refresh();
+      markUpdated();
+    } catch {
+      setModeError("Network error while updating simulator mode.");
+      await refresh();
+    } finally {
+      setFlippingId(null);
+    }
+  }
+
+  async function startBurst() {
+    if (sources.length === 0 || burstRunning) return;
+    abortRef.current = false;
+    const batchId = makeUuid();
+    setBurstBatchId(batchId);
+    setBurstRunning(true);
+    setBurstSent(0);
+    setBurstAccepted(0);
+    setBurstFailed(0);
+    setBurstElapsedMs(0);
+
+    const startedAt = Date.now();
+    const total = 100;
+    const spacingMs = 100; // 100 requests over ~10 seconds
+
+    const inFlight: Promise<void>[] = [];
+    for (let i = 0; i < total; i += 1) {
+      if (abortRef.current) break;
+
+      const targetTime = startedAt + i * spacingMs;
+      const delay = targetTime - Date.now();
+      if (delay > 0) {
+        await new Promise((r) => setTimeout(r, delay));
+      }
+      if (abortRef.current) break;
+
+      const source =
+        burstSourceSlug === "rotate"
+          ? sources[i % sources.length]
+          : (sources.find((s) => s.slug === burstSourceSlug) ?? sources[0]);
+
+      const sample = buildSamplePayload(source.provider, i, batchId);
+      setBurstSent(i + 1);
+      setBurstElapsedMs(Date.now() - startedAt);
+
+      const p = fetch(`/in/${encodeURIComponent(source.slug)}`, {
+        method: "POST",
+        headers: sample.headers,
+        body: sample.body,
+      })
+        .then((res) => {
+          if (res.ok) setBurstAccepted((c) => c + 1);
+          else setBurstFailed((c) => c + 1);
+        })
+        .catch(() => {
+          setBurstFailed((c) => c + 1);
+        });
+      inFlight.push(p);
+    }
+
+    await Promise.allSettled(inFlight);
+    setBurstElapsedMs(Date.now() - startedAt);
+    setBurstRunning(false);
+
+    // Fetch final batch stats immediately
+    const res = await fetch(
+      `/api/endpoints?batchId=${encodeURIComponent(batchId)}`,
+      { cache: "no-store" },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as { endpoints: EndpointWithStats[] };
+      setEndpoints(data.endpoints);
+    }
+    markUpdated();
+  }
+
+  async function handleCreateEndpoint(e: React.FormEvent) {
+    e.preventDefault();
+    setEpBusy(true);
+    setEpMsg(null);
+    try {
+      const res = await fetch("/api/endpoints", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: epName.trim(),
+          isSimulated: epSimulated,
+          url: epSimulated ? undefined : epUrl.trim(),
+          maxConcurrency: epConcurrency,
+          maxAttempts: epMaxAttempts,
+          subscribeSourceIds: epSourceIds,
+        }),
+      });
+      const data = (await res.json()) as { id?: string; error?: string };
+      if (!res.ok) {
+        setEpMsg({ ok: false, text: data.error || "Failed to create subscriber." });
+        return;
+      }
+      setEpMsg({ ok: true, text: `Created subscriber "${epName.trim()}".` });
+      setEpName("");
+      setEpUrl("");
+      if (data.id) {
+        setSrcEndpointIds((prev) => [...prev, data.id!]);
+      }
+      await refresh();
+      markUpdated();
+    } catch {
+      setEpMsg({ ok: false, text: "Network error while creating subscriber." });
+    } finally {
+      setEpBusy(false);
+    }
+  }
+
+  async function handleCreateSource(e: React.FormEvent) {
+    e.preventDefault();
+    setSrcBusy(true);
+    setSrcMsg(null);
+    try {
+      const res = await fetch("/api/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: srcName.trim(),
+          slug: srcSlug.trim().toLowerCase(),
+          provider: srcProvider,
+          signingSecret: srcSecret.trim() || undefined,
+          subscribeEndpointIds: srcEndpointIds,
+        }),
+      });
+      const data = (await res.json()) as { id?: string; ingest_path?: string; error?: string };
+      if (!res.ok) {
+        setSrcMsg({ ok: false, text: data.error || "Failed to create source." });
+        return;
+      }
+      setSrcMsg({
+        ok: true,
+        text: `Created source at ${data.ingest_path}.`,
+      });
+      setSrcName("");
+      setSrcSlug("");
+      setSrcSecret("");
+      if (data.id) {
+        setEpSourceIds((prev) => [...prev, data.id!]);
+      }
+      await refresh();
+      markUpdated();
+    } catch {
+      setSrcMsg({ ok: false, text: "Network error while creating source." });
+    } finally {
+      setSrcBusy(false);
+    }
+  }
+
+  async function copyText(text: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSlug(key);
+      setTimeout(() => setCopiedSlug(null), 1500);
+    } catch {
+      setCopiedSlug(null);
+    }
+  }
+
+  const simulatedEndpoints = endpoints.filter((e) => e.is_simulated);
+  const externalEndpoints = endpoints.filter((e) => !e.is_simulated);
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Simulator &amp; Routing</h1>
+          <p className="page-subtitle">
+            Inject recipient faults, send 100 webhooks in 10 seconds, and manage sources or subscribers.
+          </p>
+        </div>
+        <div className="poll-meta">
+          <span className="mono">
+            <span className="poll-dot" aria-hidden="true" />
+            Live {burstRunning ? "1s" : "2.5s"}{lastUpdated ? ` · ${lastUpdated}` : ""}
+          </span>
+        </div>
+      </div>
+
+      {/* Burst Test */}
+      <section className="panel">
+        <div className="section-header" style={{ flexWrap: "wrap" }}>
+          <h2 className="section-title">Burst Test — 100 Webhooks in 10 Seconds</h2>
+          {burstBatchId && (
+            <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+              batch {burstBatchId.slice(0, 8)}...
+            </span>
+          )}
+        </div>
+        <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap" }}>
+            <div className="field" style={{ minWidth: 180 }}>
+              <label htmlFor="burst-source" className="field-label">Target source</label>
+              <select
+                id="burst-source"
+                className="select"
+                value={burstSourceSlug}
+                onChange={(e) => setBurstSourceSlug(e.target.value)}
+                disabled={burstRunning || sources.length === 0}
+              >
+                <option value="rotate">Rotate across all sources</option>
+                {sources.map((s) => (
+                  <option key={s.id} value={s.slug}>
+                    {s.name} (/in/{s.slug})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={burstRunning || sources.length === 0}
+              onClick={() => void startBurst()}
+            >
+              {burstRunning
+                ? `Sending... (${burstSent}/100)`
+                : "Send 100 webhooks (10s)"}
+            </button>
+          </div>
+
+          <div className="outage-metrics">
+            <div className="metric-cell">
+              <span className="metric-label">Sent</span>
+              <span className="metric-value mono">{burstSent} / 100</span>
+            </div>
+            <div className="metric-cell">
+              <span className="metric-label">Accepted (2xx)</span>
+              <span className="metric-value mono" style={{ color: burstAccepted > 0 ? "var(--ink-ok)" : undefined }}>
+                {burstAccepted}
+              </span>
+            </div>
+            <div className="metric-cell">
+              <span className="metric-label">Failed</span>
+              <span className="metric-value mono" style={{ color: burstFailed > 0 ? "var(--ink-err)" : undefined }}>
+                {burstFailed}
+              </span>
+            </div>
+            <div className="metric-cell">
+              <span className="metric-label">Elapsed</span>
+              <span className="metric-value mono">{(burstElapsedMs / 1000).toFixed(1)}s</span>
+            </div>
+          </div>
+
+          {burstBatchId && endpoints.some((e) => (e.batch?.total ?? 0) > 0) && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--text-muted)" }}>
+                Batch Delivery Progress by Recipient
+              </div>
+              {endpoints.map((ep) => {
+                const b = ep.batch;
+                if (!b || b.total === 0) return null;
+                const pct = (n: number) => `${(n / Math.max(b.total, 1)) * 100}%`;
+                return (
+                  <div key={ep.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div className="mobile-row-line" style={{ fontSize: 12 }}>
+                      <span style={{ fontWeight: 500 }}>{ep.name}</span>
+                      <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                        ok {b.delivered} · retry {b.retrying} · held {b.held} · inflight {b.leased + b.pending} / {b.total}
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-ok" style={{ width: pct(b.delivered) }} />
+                      <div className="progress-warn" style={{ width: pct(b.retrying) }} />
+                      <div className="progress-err" style={{ width: pct(b.held) }} />
+                      <div className="progress-info" style={{ width: pct(b.leased) }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Simulated Recipients */}
+      <section>
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 8, gap: 12, flexWrap: "wrap" }}>
+          <h2 className="section-title">Simulated Recipients ({simulatedEndpoints.length})</h2>
+          {modeError && (
+            <span className="mono" style={{ fontSize: 12, color: "var(--ink-err)" }}>
+              {modeError}
+            </span>
+          )}
+        </div>
+
+        {simulatedEndpoints.length === 0 ? (
+          <div className="panel">
+            <div className="empty-state">
+              <p>No simulated recipients yet. Create one below or run the seed script.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="sim-grid">
+            {simulatedEndpoints.map((ep) => {
+              const mode = ep.simulator_mode ?? "healthy";
+              return (
+                <div key={ep.id} className="sim-card">
+                  <div className="mobile-row-line">
+                    <strong style={{ fontSize: 14 }}>{ep.name}</strong>
+                    <EndpointHealthBadge
+                      hasOutage={Boolean(ep.open_outage_id)}
+                      recoveryMode={ep.recovery_mode}
+                      enabled={ep.enabled}
+                      simulatorMode={ep.simulator_mode}
+                    />
+                  </div>
+                  <div className="segmented" role="group" aria-label={`Fault mode for ${ep.name}`}>
+                    {MODES.map((m) => {
+                      const active = mode === m.value;
+                      return (
+                        <button
+                          key={m.value}
+                          type="button"
+                          disabled={flippingId === ep.id}
+                          className={`seg-btn${active ? ` ${m.activeCls}` : ""}`}
+                          onClick={() => void flipMode(ep.id, m.value)}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mono" style={{ fontSize: 11, color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                    <span>ok {ep.delivered_count} · retry {ep.retrying_count} · held {ep.held_count}</span>
+                    <span>p95 {formatLatency(ep.p95_latency_ms)}</span>
+                  </div>
+                  {ep.open_outage_id && (
+                    <Link href="/" className="btn btn-sm btn-danger">
+                      View open outage →
+                    </Link>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* External Subscribers */}
+      {externalEndpoints.length > 0 && (
+        <section className="panel">
+          <div className="section-header">
+            <h2 className="section-title">External Subscribers ({externalEndpoints.length})</h2>
+          </div>
+          <div className="mobile-list">
+            {externalEndpoints.map((ep) => (
+              <div key={ep.id} className="mobile-row">
+                <div className="mobile-row-line">
+                  <span style={{ fontWeight: 500 }}>{ep.name}</span>
+                  <EndpointHealthBadge
+                    hasOutage={Boolean(ep.open_outage_id)}
+                    recoveryMode={ep.recovery_mode}
+                    enabled={ep.enabled}
+                    simulatorMode={null}
+                  />
+                </div>
+                <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)", wordBreak: "break-all" }}>
+                  {ep.url}
+                </div>
+                <div className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                  ok {ep.delivered_count} · retry {ep.retrying_count} · held {ep.held_count} · p95 {formatLatency(ep.p95_latency_ms)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Event Sources */}
+      <section className="panel">
+        <div className="section-header">
+          <h2 className="section-title">Event Sources ({sources.length})</h2>
+        </div>
+        {sources.length === 0 ? (
+          <div className="empty-state">
+            <p>No event sources configured yet. Create one below.</p>
+          </div>
+        ) : (
+          <div className="mobile-list">
+            {sources.map((s) => {
+              const fullUrl = origin ? `${origin}${s.ingest_path}` : s.ingest_path;
+              return (
+                <div key={s.id} className="mobile-row">
+                  <div className="mobile-row-line" style={{ flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <strong style={{ fontSize: 13 }}>{s.name}</strong>
+                      <span className="badge">{s.provider}</span>
+                      {s.has_signing_secret && (
+                        <span className="badge badge-ok">hmac</span>
+                      )}
+                    </div>
+                    <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                      {s.event_count} events · {s.subscribed_endpoint_ids.length} subscribers
+                    </span>
+                  </div>
+                  <div className="mobile-row-line" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <code className="mono" style={{ fontSize: 12, color: "var(--text-secondary)", wordBreak: "break-all" }}>
+                      POST {fullUrl}
+                    </code>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void copyText(fullUrl, s.slug)}
+                    >
+                      {copiedSlug === s.slug ? "Copied" : "Copy URL"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Creation Forms */}
+      <div className="two-col">
+        <section className="panel">
+          <div className="section-header">
+            <h2 className="section-title">Create Subscriber</h2>
+          </div>
+          <form
+            className="panel-body"
+            style={{ display: "flex", flexDirection: "column", gap: 10 }}
+            onSubmit={handleCreateEndpoint}
+          >
+            <div className="field">
+              <label htmlFor="ep-name" className="field-label">Name</label>
+              <input
+                id="ep-name"
+                required
+                className="input"
+                placeholder="Billing Service"
+                value={epName}
+                onChange={(e) => setEpName(e.target.value)}
+              />
+            </div>
+
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={epSimulated}
+                onChange={(e) => setEpSimulated(e.target.checked)}
+              />
+              Built-in simulated receiver (no external server needed)
+            </label>
+
+            {!epSimulated && (
+              <div className="field">
+                <label htmlFor="ep-url" className="field-label">Destination URL</label>
+                <input
+                  id="ep-url"
+                  required
+                  type="url"
+                  className="input mono"
+                  placeholder="https://example.com/webhooks/outbox"
+                  value={epUrl}
+                  onChange={(e) => setEpUrl(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor="ep-conc" className="field-label">Max concurrency</label>
+                <input
+                  id="ep-conc"
+                  type="number"
+                  min={1}
+                  max={32}
+                  className="input mono"
+                  value={epConcurrency}
+                  onChange={(e) => setEpConcurrency(Number(e.target.value) || 4)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="ep-att" className="field-label">Max attempts</label>
+                <input
+                  id="ep-att"
+                  type="number"
+                  min={1}
+                  max={20}
+                  className="input mono"
+                  value={epMaxAttempts}
+                  onChange={(e) => setEpMaxAttempts(Number(e.target.value) || 6)}
+                />
+              </div>
+            </div>
+
+            {sources.length > 0 && (
+              <div className="field">
+                <span className="field-label">Subscribe to sources</span>
+                <div className="checkbox-row">
+                  {sources.map((s) => (
+                    <label key={s.id} className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={epSourceIds.includes(s.id)}
+                        onChange={(e) =>
+                          setEpSourceIds((prev) =>
+                            e.target.checked
+                              ? [...prev, s.id]
+                              : prev.filter((id) => id !== s.id),
+                          )
+                        }
+                      />
+                      {s.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {epMsg && (
+              <div className={`notice ${epMsg.ok ? "notice-ok" : "notice-err"}`}>
+                {epMsg.text}
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-primary" disabled={epBusy}>
+              {epBusy ? "Creating..." : "Create subscriber"}
+            </button>
+          </form>
+        </section>
+
+        <section className="panel">
+          <div className="section-header">
+            <h2 className="section-title">Create Event Source</h2>
+          </div>
+          <form
+            className="panel-body"
+            style={{ display: "flex", flexDirection: "column", gap: 10 }}
+            onSubmit={handleCreateSource}
+          >
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor="src-name" className="field-label">Name</label>
+                <input
+                  id="src-name"
+                  required
+                  className="input"
+                  placeholder="Linear"
+                  value={srcName}
+                  onChange={(e) => setSrcName(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="src-slug" className="field-label">Slug</label>
+                <input
+                  id="src-slug"
+                  required
+                  className="input mono"
+                  placeholder="linear"
+                  value={srcSlug}
+                  onChange={(e) => setSrcSlug(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor="src-provider" className="field-label">Provider</label>
+                <select
+                  id="src-provider"
+                  className="select"
+                  value={srcProvider}
+                  onChange={(e) => setSrcProvider(e.target.value as Provider)}
+                >
+                  <option value="generic">generic</option>
+                  <option value="stripe">stripe</option>
+                  <option value="shopify">shopify</option>
+                  <option value="github">github</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="src-secret" className="field-label">Signing secret (optional)</label>
+                <input
+                  id="src-secret"
+                  type="password"
+                  className="input mono"
+                  placeholder="Optional HMAC secret"
+                  value={srcSecret}
+                  onChange={(e) => setSrcSecret(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {endpoints.length > 0 && (
+              <div className="field">
+                <span className="field-label">Subscribe recipients</span>
+                <div className="checkbox-row">
+                  {endpoints.map((ep) => (
+                    <label key={ep.id} className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={srcEndpointIds.includes(ep.id)}
+                        onChange={(e) =>
+                          setSrcEndpointIds((prev) =>
+                            e.target.checked
+                              ? [...prev, ep.id]
+                              : prev.filter((id) => id !== ep.id),
+                          )
+                        }
+                      />
+                      {ep.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {srcMsg && (
+              <div className={`notice ${srcMsg.ok ? "notice-ok" : "notice-err"}`}>
+                {srcMsg.text}
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-primary" disabled={srcBusy}>
+              {srcBusy ? "Creating..." : "Create event source"}
+            </button>
+          </form>
+        </section>
+      </div>
+    </>
+  );
+}
