@@ -14,6 +14,7 @@ import {
   verifyInboundSignature,
   verifyOutboxSignature,
 } from "../src/lib/signing";
+import { formatShortTime, formatTimestamp } from "../src/components/format";
 import {
   SsrfBlockedError,
   assertSafeOutboundUrl,
@@ -243,5 +244,13 @@ describe("signing and backoff", () => {
     const future = new Date(1_700_000_010_000).toUTCString();
     assert.equal(parseRetryAfterMs(future, 1_700_000_000_000), 10000);
     assert.equal(parseRetryAfterMs("not-a-date"), null);
+  });
+
+  it("formats short times and timestamps deterministically in UTC", () => {
+    const iso = "2026-12-25T14:21:05.987Z";
+    assert.equal(formatShortTime(iso), "14:21:05");
+    assert.equal(formatTimestamp(iso), "2026-12-25 14:21:05");
+    assert.equal(formatShortTime(null), "—");
+    assert.equal(formatShortTime("invalid"), "—");
   });
 });

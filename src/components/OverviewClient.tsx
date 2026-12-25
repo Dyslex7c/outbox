@@ -51,9 +51,10 @@ export function OverviewClient({
   const [recent, setRecent] = useState<DeliveryListItem[]>(initialRecentDeliveries);
   const [recoveringId, setRecoveringId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, { ok: boolean; text: string }>>({});
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [nowMs, setNowMs] = useState<number>(0);
 
   useEffect(() => {
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -139,7 +140,7 @@ export function OverviewClient({
   }
 
   function liveDurationSeconds(outage: OutageDto): number {
-    if (outage.resolved_at) return outage.duration_seconds;
+    if (outage.resolved_at || nowMs === 0) return outage.duration_seconds;
     const elapsed = (nowMs - Date.parse(outage.started_at)) / 1000;
     return Math.max(outage.duration_seconds, elapsed);
   }
@@ -163,7 +164,7 @@ export function OverviewClient({
         <div className="poll-meta">
           <span className="mono">
             <span className="poll-dot" aria-hidden="true" />
-            Live 3s{lastUpdated ? ` · ${lastUpdated}` : ""}
+            Live 3s{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
           <button
             type="button"
@@ -334,7 +335,7 @@ export function OverviewClient({
                     <th className="num">Delivered</th>
                     <th className="num">Retrying</th>
                     <th className="num">Held</th>
-                    <th className="num">Last 2xx</th>
+                    <th className="num">Last 2xx (UTC)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -421,7 +422,7 @@ export function OverviewClient({
                     <th>Recipient</th>
                     <th>Customer</th>
                     <th className="num">Attempts</th>
-                    <th className="num">Time</th>
+                    <th className="num">Time (UTC)</th>
                   </tr>
                 </thead>
                 <tbody>

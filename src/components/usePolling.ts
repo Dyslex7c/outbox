@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { formatShortTime } from "./format";
 
 export function usePolling(callback: () => Promise<void> | void, intervalMs = 3000) {
   const cbRef = useRef(callback);
@@ -17,7 +18,7 @@ export function usePolling(callback: () => Promise<void> | void, intervalMs = 30
       try {
         await cbRef.current();
         if (active) {
-          setLastUpdated(new Date().toLocaleTimeString([], { hour12: false }));
+          setLastUpdated(formatShortTime(new Date().toISOString()));
         }
       } catch {
         // Keep last good state during transient poll errors.
@@ -37,5 +38,8 @@ export function usePolling(callback: () => Promise<void> | void, intervalMs = 30
     };
   }, [intervalMs]);
 
-  return { lastUpdated, markUpdated: () => setLastUpdated(new Date().toLocaleTimeString([], { hour12: false })) };
+  return {
+    lastUpdated,
+    markUpdated: () => setLastUpdated(formatShortTime(new Date().toISOString())),
+  };
 }

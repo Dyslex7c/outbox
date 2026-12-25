@@ -25,7 +25,7 @@ export function formatShortTime(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleTimeString([], { hour12: false });
+  return d.toISOString().slice(11, 19);
 }
 
 export function shortId(id: string): string {

@@ -90,7 +90,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
         <div className="poll-meta" style={{ flexWrap: "wrap" }}>
           <span className="mono">
             <span className="poll-dot" aria-hidden="true" />
-            Live 3s{lastUpdated ? ` · ${lastUpdated}` : ""}
+            Live 3s{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
           {event.deliveries.length > 0 && (
             <button

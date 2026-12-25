@@ -376,7 +376,7 @@ export function SimulatorClient({
         <div className="poll-meta">
           <span className="mono">
             <span className="poll-dot" aria-hidden="true" />
-            Live {burstRunning ? "1s" : "2.5s"}{lastUpdated ? ` · ${lastUpdated}` : ""}
+            Live {burstRunning ? "1s" : "2.5s"}{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
         </div>
       </div>

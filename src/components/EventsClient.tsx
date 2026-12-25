@@ -263,7 +263,7 @@ export function EventsClient({
         <div className="poll-meta">
           <span className="mono">
             <span className="poll-dot" aria-hidden="true" />
-            Live 3s{lastUpdated ? ` · ${lastUpdated}` : ""}
+            Live 3s{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
           <button
             type="button"
@@ -474,7 +474,7 @@ export function EventsClient({
                     <th>Recipient</th>
                     <th>Customer</th>
                     <th className="num">Attempts</th>
-                    <th className="num">Time</th>
+                    <th className="num">Time (UTC)</th>
                   </tr>
                 </thead>
                 <tbody>
