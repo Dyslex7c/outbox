@@ -7,7 +7,16 @@ import type {
   EndpointWithStats,
   SourceWithStats,
 } from "@/lib/queries";
-import { DeliveryStatusBadge, HttpStatusText } from "./StatusBadge";
+import {
+  IconAlert,
+  IconCheckCircle,
+  IconEvents,
+  IconRefresh,
+  IconReplay,
+  IconSearch,
+  ProviderMonogram,
+} from "./Icons";
+import { DeliveryStatusBadge, HttpStatusText, LatencyBar } from "./StatusBadge";
 import { formatLatency, formatShortTime, shortId } from "./format";
 import { usePolling } from "./usePolling";
 
@@ -26,6 +35,15 @@ const DEFAULT_FILTERS: Filters = {
   endpointId: "",
   window: "all",
 };
+
+const STATUS_TABS: Array<{ value: string; label: string }> = [
+  { value: "", label: "All" },
+  { value: "delivered", label: "Delivered" },
+  { value: "retrying", label: "Retrying" },
+  { value: "held", label: "Held" },
+  { value: "pending", label: "Pending" },
+  { value: "leased", label: "Leased" },
+];
 
 export function EventsClient({
   initialItems,
@@ -67,20 +85,17 @@ export function EventsClient({
 
   const currentCursor = cursorStack[cursorStack.length - 1] ?? null;
 
-  const buildQuery = useCallback(
-    (f: Filters, cursor: string | null) => {
-      const p = new URLSearchParams();
-      p.set("limit", "50");
-      if (f.q.trim()) p.set("q", f.q.trim());
-      if (f.status) p.set("status", f.status);
-      if (f.sourceId) p.set("sourceId", f.sourceId);
-      if (f.endpointId) p.set("endpointId", f.endpointId);
-      if (f.window && f.window !== "all") p.set("window", f.window);
-      if (cursor) p.set("cursor", cursor);
-      return p.toString();
-    },
-    [],
-  );
+  const buildQuery = useCallback((f: Filters, cursor: string | null) => {
+    const p = new URLSearchParams();
+    p.set("limit", "50");
+    if (f.q.trim()) p.set("q", f.q.trim());
+    if (f.status) p.set("status", f.status);
+    if (f.sourceId) p.set("sourceId", f.sourceId);
+    if (f.endpointId) p.set("endpointId", f.endpointId);
+    if (f.window && f.window !== "all") p.set("window", f.window);
+    if (cursor) p.set("cursor", cursor);
+    return p.toString();
+  }, []);
 
   const fetchPage = useCallback(
     async (f: Filters, cursor: string | null) => {
@@ -183,13 +198,18 @@ export function EventsClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deliveryIds: [...selected] }),
       });
-      const data = (await res.json()) as { replayed?: number; error?: string };
+      const data = (await res.json()) as {
+        replayed?: number;
+        pacedEndpointIds?: string[];
+        error?: string;
+      };
       if (!res.ok) {
         setBanner({ ok: false, text: data.error || "Replay failed." });
       } else {
+        const paced = (data.pacedEndpointIds?.length ?? 0) > 0;
         setBanner({
           ok: true,
-          text: `Queued ${data.replayed ?? 0} selected delivery(s) for replay.`,
+          text: `Queued ${data.replayed ?? 0} selected delivery(s)${paced ? " (paced one at a time per recipient)" : ""}.`,
         });
         setSelected(new Set());
         await fetchPage(filters, currentCursor);
@@ -224,13 +244,18 @@ export function EventsClient({
           window: filters.window !== "all" ? filters.window : undefined,
         }),
       });
-      const data = (await res.json()) as { replayed?: number; error?: string };
+      const data = (await res.json()) as {
+        replayed?: number;
+        pacedEndpointIds?: string[];
+        error?: string;
+      };
       if (!res.ok) {
         setBanner({ ok: false, text: data.error || "Bulk replay failed." });
       } else {
+        const paced = (data.pacedEndpointIds?.length ?? 0) > 0;
         setBanner({
           ok: true,
-          text: `Queued ${data.replayed ?? 0} matching delivery(s) for replay.`,
+          text: `Queued ${data.replayed ?? 0} matching delivery(s)${paced ? " (paced one at a time per recipient)" : ""}.`,
         });
         setSelected(new Set());
         await fetchPage(filters, currentCursor);
@@ -251,17 +276,25 @@ export function EventsClient({
       filters.window !== "all",
   );
 
+  const maxLatency = Math.max(
+    1000,
+    ...items.map((i) => i.last_latency_ms ?? 0),
+  );
+
+  const isDarkBulk = selected.size > 0;
+
   return (
     <>
       <div className="page-head">
         <div>
+          <p className="page-eyebrow">Delivery Log</p>
           <h1 className="page-title">Events &amp; Deliveries</h1>
           <p className="page-subtitle">
             Filter deliveries across sources and recipients, then replay individually or in bulk.
           </p>
         </div>
         <div className="poll-meta">
-          <span className="mono">
+          <span className="poll-pill">
             <span className="poll-dot" aria-hidden="true" />
             Live 3s{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
@@ -270,18 +303,39 @@ export function EventsClient({
             className="btn btn-sm"
             onClick={() => void fetchPage(filters, currentCursor).then(markUpdated)}
           >
-            Refresh
+            <IconRefresh size={12} />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       {banner && (
         <div className={`notice ${banner.ok ? "notice-ok" : "notice-err"}`}>
-          {banner.text}
+          {banner.ok ? <IconCheckCircle size={14} /> : <IconAlert size={14} />}
+          <span>{banner.text}</span>
         </div>
       )}
 
       <section className="panel">
+        {/* Status underline quick-filter tabs */}
+        <div className="status-tabs" role="tablist" aria-label="Filter by status">
+          {STATUS_TABS.map((t) => {
+            const active = filters.status === t.value;
+            return (
+              <button
+                key={t.value || "all"}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`status-tab${active ? " status-tab-active" : ""}`}
+                onClick={() => void applyFilters({ ...filters, status: t.value })}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
         <form
           className="filter-bar"
           onSubmit={(e) => {
@@ -291,31 +345,17 @@ export function EventsClient({
         >
           <div className="field filter-search">
             <label htmlFor="ev-q" className="field-label">Search</label>
-            <input
-              id="ev-q"
-              type="search"
-              className="input mono"
-              placeholder="ID, customer, or event type"
-              value={filters.q}
-              onChange={(e) => setFilters((p) => ({ ...p, q: e.target.value }))}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="ev-status" className="field-label">Status</label>
-            <select
-              id="ev-status"
-              className="select"
-              value={filters.status}
-              onChange={(e) => void applyFilters({ ...filters, status: e.target.value })}
-            >
-              <option value="">All statuses</option>
-              <option value="pending">pending</option>
-              <option value="leased">leased</option>
-              <option value="retrying">retrying</option>
-              <option value="delivered">delivered</option>
-              <option value="held">held</option>
-            </select>
+            <div className="input-icon-wrap">
+              <IconSearch size={13} className="input-icon" />
+              <input
+                id="ev-q"
+                type="search"
+                className="input mono input-with-icon"
+                placeholder="ID, customer, or event type"
+                value={filters.q}
+                onChange={(e) => setFilters((p) => ({ ...p, q: e.target.value }))}
+              />
+            </div>
           </div>
 
           <div className="field">
@@ -364,17 +404,23 @@ export function EventsClient({
             </select>
           </div>
 
-          <button type="submit" className="btn" disabled={loading}>
+          <button type="submit" className="btn filter-submit" disabled={loading}>
             Filter
           </button>
         </form>
 
-        <div className="bulk-bar">
+        <div className={`bulk-bar${isDarkBulk ? " bulk-bar-active" : ""}`}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <span className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+            <span
+              className="mono"
+              style={{
+                fontSize: 12,
+                color: isDarkBulk ? "var(--bg-surface)" : "var(--text-secondary)",
+              }}
+            >
               {totalMatching} matching{selected.size > 0 ? ` · ${selected.size} selected` : ""}
             </span>
-            {hasActiveFilter && (
+            {hasActiveFilter && !isDarkBulk && (
               <button
                 type="button"
                 className="btn btn-sm"
@@ -383,21 +429,37 @@ export function EventsClient({
                 Clear filters
               </button>
             )}
+            {isDarkBulk && (
+              <button
+                type="button"
+                className="btn btn-sm btn-inv"
+                onClick={() => setSelected(new Set())}
+              >
+                Clear selection
+              </button>
+            )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             {selected.size > 0 && (
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm btn-inv-primary"
                 disabled={replaying}
                 onClick={() => void replaySelected()}
               >
-                Re-deliver {selected.size} selected
+                <IconReplay size={12} />
+                <span>Re-deliver {selected.size} selected</span>
               </button>
             )}
             {confirmAll ? (
               <>
-                <span className="mono" style={{ fontSize: 11, color: "var(--ink-warn)" }}>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 11,
+                    color: isDarkBulk ? "#f7d39c" : "var(--ink-warn)",
+                  }}
+                >
                   Replay {totalMatching} matching rows?
                 </span>
                 <button
@@ -410,7 +472,7 @@ export function EventsClient({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className={`btn btn-sm${isDarkBulk ? " btn-inv" : ""}`}
                   onClick={() => setConfirmAll(false)}
                 >
                   Cancel
@@ -420,11 +482,12 @@ export function EventsClient({
               totalMatching > 0 && (
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className={`btn btn-sm${isDarkBulk ? " btn-inv" : ""}`}
                   disabled={replaying}
                   onClick={() => void replayAllMatching()}
                 >
-                  Re-deliver all matching ({totalMatching})
+                  <IconReplay size={12} />
+                  <span>Re-deliver all matching ({totalMatching})</span>
                 </button>
               )
             )}
@@ -433,6 +496,7 @@ export function EventsClient({
 
         {items.length === 0 ? (
           <div className="empty-state">
+            <span className="empty-icon"><IconEvents size={16} /></span>
             <p>
               {hasActiveFilter
                 ? "No deliveries match the current filters."
@@ -458,7 +522,7 @@ export function EventsClient({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th style={{ width: 32 }}>
+                    <th style={{ width: 34 }}>
                       <input
                         type="checkbox"
                         aria-label="Select all deliveries on this page"
@@ -478,57 +542,71 @@ export function EventsClient({
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select delivery ${item.id}`}
-                          checked={selected.has(item.id)}
-                          onChange={() => toggleOne(item.id)}
-                        />
-                      </td>
-                      <td><DeliveryStatusBadge status={item.status} /></td>
-                      <td><HttpStatusText code={item.last_http_status} /></td>
-                      <td className="mono num" style={{ fontSize: 12 }}>
-                        {formatLatency(item.last_latency_ms)}
-                      </td>
-                      <td>
-                        <Link
-                          href={`/events/${item.webhook_event_id}`}
-                          className="row-link mono"
-                          style={{ fontSize: 12 }}
-                        >
-                          {item.event_type || shortId(item.webhook_event_id)}
-                        </Link>
-                        {item.external_event_id && (
-                          <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                            {shortId(item.external_event_id)}
-                          </div>
-                        )}
-                      </td>
-                      <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                        {item.source_slug}
-                      </td>
-                      <td>{item.endpoint_name}</td>
-                      <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                        {item.customer_key || "—"}
-                      </td>
-                      <td className="mono num" style={{ fontSize: 12 }}>
-                        {item.attempt_count}
-                      </td>
-                      <td className="mono num" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                        {formatShortTime(item.created_at)}
-                      </td>
-                    </tr>
-                  ))}
+                  {items.map((item) => {
+                    const checked = selected.has(item.id);
+                    return (
+                      <tr key={item.id} className={checked ? "row-selected" : undefined}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select delivery ${item.id}`}
+                            checked={checked}
+                            onChange={() => toggleOne(item.id)}
+                          />
+                        </td>
+                        <td><DeliveryStatusBadge status={item.status} /></td>
+                        <td><HttpStatusText code={item.last_http_status} /></td>
+                        <td className="mono num" style={{ fontSize: 12 }}>
+                          <span className="latency-cell">
+                            <LatencyBar ms={item.last_latency_ms} maxMs={maxLatency} />
+                            <span>{formatLatency(item.last_latency_ms)}</span>
+                          </span>
+                        </td>
+                        <td>
+                          <Link
+                            href={`/events/${item.webhook_event_id}`}
+                            className="row-link mono"
+                            style={{ fontSize: 12 }}
+                          >
+                            {item.event_type || shortId(item.webhook_event_id)}
+                          </Link>
+                          {item.external_event_id && (
+                            <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                              {shortId(item.external_event_id)}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <span className="source-cell">
+                            <ProviderMonogram provider={item.source_slug} slug={item.source_slug} />
+                            <span className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                              {item.source_slug}
+                            </span>
+                          </span>
+                        </td>
+                        <td style={{ fontWeight: 500 }}>{item.endpoint_name}</td>
+                        <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                          {item.customer_key || "—"}
+                        </td>
+                        <td className="mono num" style={{ fontSize: 12 }}>
+                          {item.attempt_count}
+                        </td>
+                        <td className="mono num" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          {formatShortTime(item.created_at)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             <div className="mobile-only mobile-list">
               {items.map((item) => (
-                <div key={item.id} className="mobile-row">
+                <div
+                  key={item.id}
+                  className={`mobile-row${selected.has(item.id) ? " row-selected" : ""}`}
+                >
                   <div className="mobile-row-line">
                     <label className="checkbox-label">
                       <input
@@ -538,8 +616,9 @@ export function EventsClient({
                       />
                       <DeliveryStatusBadge status={item.status} />
                     </label>
-                    <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                      <HttpStatusText code={item.last_http_status} /> · {formatLatency(item.last_latency_ms)}
+                    <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <HttpStatusText code={item.last_http_status} />
+                      <span>{formatLatency(item.last_latency_ms)}</span>
                     </span>
                   </div>
                   <div className="mobile-row-line">

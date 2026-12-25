@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { BrandMark, IconEvents, IconOverview, IconSimulator } from "./Icons";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Overview" },
-  { href: "/events", label: "Events" },
-  { href: "/simulator", label: "Simulator" },
+  { href: "/", label: "Overview", Icon: IconOverview },
+  { href: "/events", label: "Events", Icon: IconEvents },
+  { href: "/simulator", label: "Simulator", Icon: IconSimulator },
 ];
 
 export function AppHeader() {
@@ -17,25 +18,29 @@ export function AppHeader() {
       <div className="shell-header-inner">
         <div className="brand-group">
           <Link href="/" className="brand">
-            OUTBOX
+            <BrandMark />
+            <span>OUTBOX</span>
           </Link>
+          <span className="brand-divider" aria-hidden="true" />
           <nav className="nav-links" aria-label="Main navigation">
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.map(({ href, label, Icon }) => {
               const active =
-                item.href === "/"
-                  ? pathname === "/"
-                  : pathname.startsWith(item.href);
+                href === "/" ? pathname === "/" : pathname.startsWith(href);
               return (
                 <Link
-                  key={item.href}
-                  href={item.href}
+                  key={href}
+                  href={href}
                   className={`nav-link${active ? " nav-link-active" : ""}`}
                 >
-                  {item.label}
+                  <Icon size={13} />
+                  <span>{label}</span>
                 </Link>
               );
             })}
           </nav>
+        </div>
+        <div className="header-meta">
+          <span className="header-chip">POSTGRES QUEUE</span>
         </div>
       </div>
     </header>

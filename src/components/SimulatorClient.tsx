@@ -4,7 +4,19 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EndpointWithStats, SourceWithStats } from "@/lib/queries";
 import type { Provider, SimulatorMode } from "@/lib/types";
-import { EndpointHealthBadge } from "./StatusBadge";
+import {
+  IconAlert,
+  IconArrowRight,
+  IconCheck,
+  IconCheckCircle,
+  IconCopy,
+  IconPlay,
+  IconPlus,
+  IconShield,
+  IconSimulator,
+  ProviderMonogram,
+} from "./Icons";
+import { EndpointHealthBadge, ProportionBar } from "./StatusBadge";
 import { formatLatency } from "./format";
 import { usePolling } from "./usePolling";
 
@@ -221,7 +233,7 @@ export function SimulatorClient({
 
     const startedAt = Date.now();
     const total = 100;
-    const spacingMs = 100; // 100 requests over ~10 seconds
+    const spacingMs = 100;
 
     const inFlight: Promise<void>[] = [];
     for (let i = 0; i < total; i += 1) {
@@ -262,7 +274,6 @@ export function SimulatorClient({
     setBurstElapsedMs(Date.now() - startedAt);
     setBurstRunning(false);
 
-    // Fetch final batch stats immediately
     const res = await fetch(
       `/api/endpoints?batchId=${encodeURIComponent(batchId)}`,
       { cache: "no-store" },
@@ -327,15 +338,16 @@ export function SimulatorClient({
           subscribeEndpointIds: srcEndpointIds,
         }),
       });
-      const data = (await res.json()) as { id?: string; ingest_path?: string; error?: string };
+      const data = (await res.json()) as {
+        id?: string;
+        ingest_path?: string;
+        error?: string;
+      };
       if (!res.ok) {
         setSrcMsg({ ok: false, text: data.error || "Failed to create source." });
         return;
       }
-      setSrcMsg({
-        ok: true,
-        text: `Created source at ${data.ingest_path}.`,
-      });
+      setSrcMsg({ ok: true, text: `Created source at ${data.ingest_path}.` });
       setSrcName("");
       setSrcSlug("");
       setSrcSecret("");
@@ -368,13 +380,14 @@ export function SimulatorClient({
     <>
       <div className="page-head">
         <div>
+          <p className="page-eyebrow">Fault Injection &amp; Routing</p>
           <h1 className="page-title">Simulator &amp; Routing</h1>
           <p className="page-subtitle">
-            Inject recipient faults, send 100 webhooks in 10 seconds, and manage sources or subscribers.
+            Flip recipients between healthy, 500, 429, and slow 5s modes, fire a 100-webhook burst, and manage routing.
           </p>
         </div>
         <div className="poll-meta">
-          <span className="mono">
+          <span className="poll-pill">
             <span className="poll-dot" aria-hidden="true" />
             Live {burstRunning ? "1s" : "2.5s"}{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
@@ -384,90 +397,105 @@ export function SimulatorClient({
       {/* Burst Test */}
       <section className="panel">
         <div className="section-header" style={{ flexWrap: "wrap" }}>
-          <h2 className="section-title">Burst Test — 100 Webhooks in 10 Seconds</h2>
+          <h2 className="section-title">
+            <IconSimulator size={13} />
+            <span>Burst Test — 100 Webhooks in 10 Seconds</span>
+          </h2>
           {burstBatchId && (
-            <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              batch {burstBatchId.slice(0, 8)}...
-            </span>
+            <span className="badge">batch {burstBatchId.slice(0, 8)}...</span>
           )}
         </div>
-        <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap" }}>
-            <div className="field" style={{ minWidth: 180 }}>
-              <label htmlFor="burst-source" className="field-label">Target source</label>
-              <select
-                id="burst-source"
-                className="select"
-                value={burstSourceSlug}
-                onChange={(e) => setBurstSourceSlug(e.target.value)}
+        <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div className="burst-grid">
+            <div className="burst-controls">
+              <div className="field">
+                <label htmlFor="burst-source" className="field-label">Target source</label>
+                <select
+                  id="burst-source"
+                  className="select"
+                  value={burstSourceSlug}
+                  onChange={(e) => setBurstSourceSlug(e.target.value)}
+                  disabled={burstRunning || sources.length === 0}
+                >
+                  <option value="rotate">Rotate across all sources</option>
+                  {sources.map((s) => (
+                    <option key={s.id} value={s.slug}>
+                      {s.name} (/in/{s.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
                 disabled={burstRunning || sources.length === 0}
+                onClick={() => void startBurst()}
               >
-                <option value="rotate">Rotate across all sources</option>
-                {sources.map((s) => (
-                  <option key={s.id} value={s.slug}>
-                    {s.name} (/in/{s.slug})
-                  </option>
-                ))}
-              </select>
+                <IconPlay size={11} />
+                <span>
+                  {burstRunning
+                    ? `Sending... (${burstSent}/100)`
+                    : "Send 100 webhooks (10s)"}
+                </span>
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={burstRunning || sources.length === 0}
-              onClick={() => void startBurst()}
-            >
-              {burstRunning
-                ? `Sending... (${burstSent}/100)`
-                : "Send 100 webhooks (10s)"}
-            </button>
-          </div>
 
-          <div className="outage-metrics">
-            <div className="metric-cell">
-              <span className="metric-label">Sent</span>
-              <span className="metric-value mono">{burstSent} / 100</span>
-            </div>
-            <div className="metric-cell">
-              <span className="metric-label">Accepted (2xx)</span>
-              <span className="metric-value mono" style={{ color: burstAccepted > 0 ? "var(--ink-ok)" : undefined }}>
-                {burstAccepted}
-              </span>
-            </div>
-            <div className="metric-cell">
-              <span className="metric-label">Failed</span>
-              <span className="metric-value mono" style={{ color: burstFailed > 0 ? "var(--ink-err)" : undefined }}>
-                {burstFailed}
-              </span>
-            </div>
-            <div className="metric-cell">
-              <span className="metric-label">Elapsed</span>
-              <span className="metric-value mono">{(burstElapsedMs / 1000).toFixed(1)}s</span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div className="outage-metrics">
+                <div className="metric-cell">
+                  <span className="metric-label">Sent</span>
+                  <span className="metric-value mono">{burstSent}/100</span>
+                </div>
+                <div className="metric-cell">
+                  <span className="metric-label">Accepted</span>
+                  <span className="metric-value mono" style={{ color: burstAccepted > 0 ? "var(--ink-ok)" : undefined }}>
+                    {burstAccepted}
+                  </span>
+                </div>
+                <div className="metric-cell">
+                  <span className="metric-label">Failed</span>
+                  <span className="metric-value mono" style={{ color: burstFailed > 0 ? "var(--ink-err)" : undefined }}>
+                    {burstFailed}
+                  </span>
+                </div>
+                <div className="metric-cell">
+                  <span className="metric-label">Elapsed</span>
+                  <span className="metric-value mono">{(burstElapsedMs / 1000).toFixed(1)}s</span>
+                </div>
+              </div>
+              <ProportionBar
+                delivered={burstAccepted}
+                retrying={0}
+                held={burstFailed}
+                inFlight={Math.max(0, burstSent - burstAccepted - burstFailed)}
+                total={100}
+              />
             </div>
           </div>
 
           {burstBatchId && endpoints.some((e) => (e.batch?.total ?? 0) > 0) && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--text-muted)" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 10, borderTop: "1px solid var(--border-soft)" }}>
+              <div className="field-label" style={{ color: "var(--text-muted)" }}>
                 Batch Delivery Progress by Recipient
               </div>
               {endpoints.map((ep) => {
                 const b = ep.batch;
                 if (!b || b.total === 0) return null;
-                const pct = (n: number) => `${(n / Math.max(b.total, 1)) * 100}%`;
                 return (
-                  <div key={ep.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <div key={ep.id} style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                     <div className="mobile-row-line" style={{ fontSize: 12 }}>
                       <span style={{ fontWeight: 500 }}>{ep.name}</span>
                       <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                         ok {b.delivered} · retry {b.retrying} · held {b.held} · inflight {b.leased + b.pending} / {b.total}
                       </span>
                     </div>
-                    <div className="progress-track">
-                      <div className="progress-ok" style={{ width: pct(b.delivered) }} />
-                      <div className="progress-warn" style={{ width: pct(b.retrying) }} />
-                      <div className="progress-err" style={{ width: pct(b.held) }} />
-                      <div className="progress-info" style={{ width: pct(b.leased) }} />
-                    </div>
+                    <ProportionBar
+                      delivered={b.delivered}
+                      retrying={b.retrying}
+                      held={b.held}
+                      inFlight={b.leased + b.pending}
+                      total={b.total}
+                    />
                   </div>
                 );
               })}
@@ -478,7 +506,7 @@ export function SimulatorClient({
 
       {/* Simulated Recipients */}
       <section>
-        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 8, gap: 12, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 10, gap: 12, flexWrap: "wrap" }}>
           <h2 className="section-title">Simulated Recipients ({simulatedEndpoints.length})</h2>
           {modeError && (
             <span className="mono" style={{ fontSize: 12, color: "var(--ink-err)" }}>
@@ -497,10 +525,25 @@ export function SimulatorClient({
           <div className="sim-grid">
             {simulatedEndpoints.map((ep) => {
               const mode = ep.simulator_mode ?? "healthy";
+              const epTotal =
+                ep.delivered_count +
+                ep.retrying_count +
+                ep.held_count +
+                ep.pending_count +
+                ep.leased_count;
+              const cardCls = !ep.enabled
+                ? "sim-card sim-card-muted"
+                : ep.open_outage_id
+                  ? "sim-card sim-card-err"
+                  : ep.recovery_mode
+                    ? "sim-card sim-card-info"
+                    : mode !== "healthy"
+                      ? "sim-card sim-card-warn"
+                      : "sim-card";
               return (
-                <div key={ep.id} className="sim-card">
+                <div key={ep.id} className={cardCls}>
                   <div className="mobile-row-line">
-                    <strong style={{ fontSize: 14 }}>{ep.name}</strong>
+                    <strong style={{ fontSize: 15 }}>{ep.name}</strong>
                     <EndpointHealthBadge
                       hasOutage={Boolean(ep.open_outage_id)}
                       recoveryMode={ep.recovery_mode}
@@ -525,13 +568,21 @@ export function SimulatorClient({
                       );
                     })}
                   </div>
+                  <ProportionBar
+                    delivered={ep.delivered_count}
+                    retrying={ep.retrying_count}
+                    held={ep.held_count}
+                    inFlight={ep.pending_count + ep.leased_count}
+                    total={epTotal}
+                  />
                   <div className="mono" style={{ fontSize: 11, color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
                     <span>ok {ep.delivered_count} · retry {ep.retrying_count} · held {ep.held_count}</span>
                     <span>p95 {formatLatency(ep.p95_latency_ms)}</span>
                   </div>
                   {ep.open_outage_id && (
-                    <Link href="/" className="btn btn-sm btn-danger">
-                      View open outage →
+                    <Link href="/" className="btn btn-sm btn-danger" style={{ marginTop: "auto" }}>
+                      <span>View open outage</span>
+                      <IconArrowRight size={12} />
                     </Link>
                   )}
                 </div>
@@ -585,29 +636,37 @@ export function SimulatorClient({
             {sources.map((s) => {
               const fullUrl = origin ? `${origin}${s.ingest_path}` : s.ingest_path;
               return (
-                <div key={s.id} className="mobile-row">
+                <div key={s.id} className="mobile-row" style={{ gap: 8 }}>
                   <div className="mobile-row-line" style={{ flexWrap: "wrap" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <strong style={{ fontSize: 13 }}>{s.name}</strong>
+                      <ProviderMonogram provider={s.provider} slug={s.slug} />
+                      <strong style={{ fontSize: 13.5 }}>{s.name}</strong>
                       <span className="badge">{s.provider}</span>
                       {s.has_signing_secret && (
-                        <span className="badge badge-ok">hmac</span>
+                        <span className="badge badge-ok">
+                          <IconShield size={11} />
+                          hmac
+                        </span>
                       )}
                     </div>
                     <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                       {s.event_count} events · {s.subscribed_endpoint_ids.length} subscribers
                     </span>
                   </div>
-                  <div className="mobile-row-line" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <code className="mono" style={{ fontSize: 12, color: "var(--text-secondary)", wordBreak: "break-all" }}>
-                      POST {fullUrl}
-                    </code>
+                  <div className="endpoint-url-bar">
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                      <span className="method-tag">POST</span>
+                      <code className="mono" style={{ fontSize: 12, color: "var(--text)", wordBreak: "break-all" }}>
+                        {fullUrl}
+                      </code>
+                    </div>
                     <button
                       type="button"
                       className="btn btn-sm"
                       onClick={() => void copyText(fullUrl, s.slug)}
                     >
-                      {copiedSlug === s.slug ? "Copied" : "Copy URL"}
+                      {copiedSlug === s.slug ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                      <span>{copiedSlug === s.slug ? "Copied" : "Copy"}</span>
                     </button>
                   </div>
                 </div>
@@ -621,11 +680,14 @@ export function SimulatorClient({
       <div className="two-col">
         <section className="panel">
           <div className="section-header">
-            <h2 className="section-title">Create Subscriber</h2>
+            <h2 className="section-title">
+              <IconPlus size={12} />
+              <span>Create Subscriber</span>
+            </h2>
           </div>
           <form
             className="panel-body"
-            style={{ display: "flex", flexDirection: "column", gap: 10 }}
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
             onSubmit={handleCreateEndpoint}
           >
             <div className="field">
@@ -646,7 +708,7 @@ export function SimulatorClient({
                 checked={epSimulated}
                 onChange={(e) => setEpSimulated(e.target.checked)}
               />
-              Built-in simulated receiver (no external server needed)
+              <span>Built-in simulated receiver (no external server needed)</span>
             </label>
 
             {!epSimulated && (
@@ -661,6 +723,9 @@ export function SimulatorClient({
                   value={epUrl}
                   onChange={(e) => setEpUrl(e.target.value)}
                 />
+                <span className="field-hint">
+                  Private, loopback, and metadata IPs are blocked automatically (SSRF protection).
+                </span>
               </div>
             )}
 
@@ -717,23 +782,28 @@ export function SimulatorClient({
 
             {epMsg && (
               <div className={`notice ${epMsg.ok ? "notice-ok" : "notice-err"}`}>
-                {epMsg.text}
+                {epMsg.ok ? <IconCheckCircle size={14} /> : <IconAlert size={14} />}
+                <span>{epMsg.text}</span>
               </div>
             )}
 
             <button type="submit" className="btn btn-primary" disabled={epBusy}>
-              {epBusy ? "Creating..." : "Create subscriber"}
+              <IconPlus size={13} />
+              <span>{epBusy ? "Creating..." : "Create subscriber"}</span>
             </button>
           </form>
         </section>
 
         <section className="panel">
           <div className="section-header">
-            <h2 className="section-title">Create Event Source</h2>
+            <h2 className="section-title">
+              <IconPlus size={12} />
+              <span>Create Event Source</span>
+            </h2>
           </div>
           <form
             className="panel-body"
-            style={{ display: "flex", flexDirection: "column", gap: 10 }}
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
             onSubmit={handleCreateSource}
           >
             <div className="form-grid">
@@ -815,12 +885,14 @@ export function SimulatorClient({
 
             {srcMsg && (
               <div className={`notice ${srcMsg.ok ? "notice-ok" : "notice-err"}`}>
-                {srcMsg.text}
+                {srcMsg.ok ? <IconCheckCircle size={14} /> : <IconAlert size={14} />}
+                <span>{srcMsg.text}</span>
               </div>
             )}
 
             <button type="submit" className="btn btn-primary" disabled={srcBusy}>
-              {srcBusy ? "Creating..." : "Create event source"}
+              <IconPlus size={13} />
+              <span>{srcBusy ? "Creating..." : "Create event source"}</span>
             </button>
           </form>
         </section>

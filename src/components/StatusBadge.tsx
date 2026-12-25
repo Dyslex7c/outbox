@@ -80,16 +80,59 @@ export function EndpointHealthBadge({
 }
 
 export function HttpStatusText({ code }: { code: number | null }) {
-  if (code === null) return <span className="mono" style={{ color: "var(--text-muted)" }}>—</span>;
-  const color =
+  if (code === null) {
+    return (
+      <span className="mono" style={{ color: "var(--text-muted)", fontSize: 12 }}>
+        —
+      </span>
+    );
+  }
+  const cls =
     code >= 200 && code < 300
-      ? "var(--ink-ok)"
+      ? "http-ok"
       : code >= 400
-        ? "var(--ink-err)"
-        : "var(--ink-warn)";
+        ? "http-err"
+        : "http-warn";
+  return <span className={`http-pill ${cls}`}>{code}</span>;
+}
+
+export function ProportionBar({
+  delivered,
+  retrying,
+  held,
+  inFlight,
+  total,
+}: {
+  delivered: number;
+  retrying: number;
+  held: number;
+  inFlight: number;
+  total: number;
+}) {
+  const denom = Math.max(total, 1);
+  const pct = (n: number) => `${(n / denom) * 100}%`;
   return (
-    <span className="mono" style={{ color, fontWeight: 500 }}>
-      {code}
+    <div className="progress-track" aria-hidden="true">
+      {delivered > 0 && <div className="progress-ok" style={{ width: pct(delivered) }} />}
+      {retrying > 0 && <div className="progress-warn" style={{ width: pct(retrying) }} />}
+      {held > 0 && <div className="progress-err" style={{ width: pct(held) }} />}
+      {inFlight > 0 && <div className="progress-info" style={{ width: pct(inFlight) }} />}
+    </div>
+  );
+}
+
+export function LatencyBar({ ms, maxMs = 5000 }: { ms: number | null; maxMs?: number }) {
+  if (ms === null) return null;
+  const pct = Math.max(4, Math.min(100, (ms / Math.max(maxMs, 100)) * 100));
+  const cls =
+    ms >= 3000
+      ? "latency-fill latency-fill-err"
+      : ms >= 500
+        ? "latency-fill latency-fill-warn"
+        : "latency-fill";
+  return (
+    <span className="latency-track" aria-hidden="true">
+      <span className={cls} style={{ display: "block", width: `${pct}%` }} />
     </span>
   );
 }

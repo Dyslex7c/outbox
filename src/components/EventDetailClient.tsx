@@ -3,6 +3,16 @@
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import type { EventDetail } from "@/lib/queries";
+import {
+  IconAlert,
+  IconArrowLeft,
+  IconCheck,
+  IconCheckCircle,
+  IconCopy,
+  IconReplay,
+  IconShield,
+  ProviderMonogram,
+} from "./Icons";
 import { JsonViewer } from "./JsonViewer";
 import { DeliveryStatusBadge, HttpStatusText } from "./StatusBadge";
 import { formatBytes, formatLatency, formatTimestamp } from "./format";
@@ -14,6 +24,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
     initialEvent.deliveries[0]?.id ?? "",
   );
   const [replaying, setReplaying] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -40,7 +51,11 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deliveryIds: ids }),
       });
-      const data = (await res.json()) as { replayed?: number; error?: string };
+      const data = (await res.json()) as {
+        replayed?: number;
+        pacedEndpointIds?: string[];
+        error?: string;
+      };
       if (!res.ok) {
         setNotice({ ok: false, text: data.error || "Replay failed." });
       } else {
@@ -58,6 +73,16 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
     }
   }
 
+  async function copyEventId() {
+    try {
+      await navigator.clipboard.writeText(event.id);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1500);
+    } catch {
+      setCopiedId(false);
+    }
+  }
+
   const activeDelivery =
     event.deliveries.find((d) => d.id === selectedDeliveryId) ??
     event.deliveries[0] ??
@@ -71,24 +96,30 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
     <>
       <div className="page-head">
         <div style={{ minWidth: 0 }}>
-          <div style={{ marginBottom: 4 }}>
-            <Link
-              href="/events"
-              className="mono"
-              style={{ fontSize: 12, color: "var(--text-secondary)" }}
-            >
-              ← Events
+          <div style={{ marginBottom: 8 }}>
+            <Link href="/events" className="section-link">
+              <IconArrowLeft size={12} />
+              <span>Back to Events</span>
             </Link>
           </div>
-          <h1 className="page-title mono" style={{ wordBreak: "break-word" }}>
-            {event.event_type || "Webhook Event"}
-          </h1>
-          <p className="page-subtitle mono" style={{ wordBreak: "break-all" }}>
-            {event.id}
-          </p>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <ProviderMonogram provider={event.source_provider} slug={event.source_slug} />
+            <h1 className="page-title mono" style={{ wordBreak: "break-word" }}>
+              {event.event_type || "Webhook Event"}
+            </h1>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+            <span className="mono" style={{ fontSize: 12, color: "var(--text-secondary)", wordBreak: "break-all" }}>
+              {event.id}
+            </span>
+            <button type="button" className="btn btn-sm" onClick={() => void copyEventId()}>
+              {copiedId ? <IconCheck size={12} /> : <IconCopy size={12} />}
+              <span>{copiedId ? "Copied" : "Copy ID"}</span>
+            </button>
+          </div>
         </div>
         <div className="poll-meta" style={{ flexWrap: "wrap" }}>
-          <span className="mono">
+          <span className="poll-pill">
             <span className="poll-dot" aria-hidden="true" />
             Live 3s{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
@@ -104,7 +135,8 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
                 )
               }
             >
-              {replaying === "all" ? "Queueing..." : "Re-deliver all"}
+              <IconReplay size={12} />
+              <span>{replaying === "all" ? "Queueing..." : "Re-deliver all"}</span>
             </button>
           )}
         </div>
@@ -112,7 +144,8 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
 
       {notice && (
         <div className={`notice ${notice.ok ? "notice-ok" : "notice-err"}`}>
-          {notice.text}
+          {notice.ok ? <IconCheckCircle size={14} /> : <IconAlert size={14} />}
+          <span>{notice.text}</span>
         </div>
       )}
 
@@ -123,10 +156,16 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <span className="badge">{event.source_slug}</span>
             {event.signature_verified === true && (
-              <span className="badge badge-ok">sig valid</span>
+              <span className="badge badge-ok">
+                <IconShield size={11} />
+                sig valid
+              </span>
             )}
             {event.signature_verified === false && (
-              <span className="badge badge-err">sig invalid</span>
+              <span className="badge badge-err">
+                <IconAlert size={11} />
+                sig invalid
+              </span>
             )}
             {event.signature_verified === null && (
               <span className="badge">sig unchecked</span>
@@ -184,10 +223,20 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
           <div className="fanout-strip">
             {event.deliveries.map((d) => {
               const isSelected = activeDelivery?.id === d.id;
+              const railCls =
+                d.status === "delivered"
+                  ? "fanout-row-ok"
+                  : d.status === "held"
+                    ? "fanout-row-err"
+                    : d.status === "retrying"
+                      ? "fanout-row-warn"
+                      : d.status === "leased"
+                        ? "fanout-row-info"
+                        : "";
               return (
                 <div
                   key={d.id}
-                  className={`fanout-row${isSelected ? " fanout-row-active" : ""}`}
+                  className={`fanout-row ${railCls}${isSelected ? " fanout-row-active" : ""}`}
                 >
                   <button
                     type="button"
@@ -196,19 +245,22 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
                     onClick={() => setSelectedDeliveryId(d.id)}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <strong style={{ fontSize: 13 }}>{d.endpoint_name}</strong>
+                      <strong style={{ fontSize: 13.5 }}>{d.endpoint_name}</strong>
                       <DeliveryStatusBadge status={d.status} />
-                      <span className="mono" style={{ fontSize: 12 }}>
+                      <span className="badge">
                         {d.attempt_count} {d.attempt_count === 1 ? "attempt" : "attempts"}
                       </span>
                     </div>
-                    <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)", wordBreak: "break-all" }}>
+                    <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)", wordBreak: "break-all", marginTop: 3 }}>
                       {d.endpoint_url}
                     </div>
                   </button>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <span className="mono" style={{ fontSize: 12 }}>
-                      <HttpStatusText code={d.last_http_status} /> · {formatLatency(d.last_latency_ms)}
+                    <span className="mono" style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <HttpStatusText code={d.last_http_status} />
+                      <span style={{ color: "var(--text-secondary)" }}>
+                        {formatLatency(d.last_latency_ms)}
+                      </span>
                     </span>
                     <button
                       type="button"
@@ -216,7 +268,8 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
                       disabled={replaying !== null}
                       onClick={() => void replayIds([d.id], d.id)}
                     >
-                      {replaying === d.id ? "Queueing..." : "Re-deliver"}
+                      <IconReplay size={12} />
+                      <span>{replaying === d.id ? "Queueing..." : "Re-deliver"}</span>
                     </button>
                   </div>
                 </div>
@@ -226,7 +279,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
         )}
       </section>
 
-      {/* Delivery Attempts Timeline */}
+      {/* Vertical Delivery Attempts Timeline */}
       {activeDelivery && (
         <section className="panel">
           <div className="section-header" style={{ flexWrap: "wrap" }}>
@@ -244,43 +297,57 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
             </div>
           ) : (
             <div>
-              {activeDelivery.attempts.map((a) => (
-                <div key={a.id} className="attempt-card">
-                  <div className="mobile-row-line" style={{ flexWrap: "wrap" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                      <span className="mono" style={{ fontWeight: 600 }}>
-                        Attempt #{a.attempt_number}
-                      </span>
-                      <HttpStatusText code={a.http_status} />
-                      <span className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                        {formatLatency(a.latency_ms)}
-                      </span>
-                      {a.error_kind && (
-                        <span className="badge badge-err">{a.error_kind}</span>
-                      )}
-                    </div>
-                    <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                      {formatTimestamp(a.attempted_at)} UTC
-                    </span>
-                  </div>
-                  {a.error_message && (
-                    <div className="mono" style={{ fontSize: 12, color: "var(--ink-err)", wordBreak: "break-word" }}>
-                      {a.error_message}
-                    </div>
-                  )}
-                  {a.response_snippet && (
-                    <div>
-                      <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
-                        Response body snippet (stored max 2 KB):
+              <div className="timeline">
+                {activeDelivery.attempts.map((a, idx) => {
+                  const ok = a.http_status !== null && a.http_status >= 200 && a.http_status < 300;
+                  const isLast = idx === activeDelivery.attempts.length - 1;
+                  return (
+                    <div key={a.id} className="timeline-item">
+                      <div className="timeline-rail">
+                        <span className={`timeline-node ${ok ? "timeline-node-ok" : "timeline-node-err"}`}>
+                          {a.attempt_number}
+                        </span>
+                        {!isLast && <span className="timeline-line" aria-hidden="true" />}
                       </div>
-                      <pre className="attempt-snippet">{a.response_snippet}</pre>
+                      <div className="timeline-body">
+                        <div className="mobile-row-line" style={{ flexWrap: "wrap" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+                            <span className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
+                              Attempt #{a.attempt_number}
+                            </span>
+                            <HttpStatusText code={a.http_status} />
+                            <span className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                              {formatLatency(a.latency_ms)}
+                            </span>
+                            {a.error_kind && (
+                              <span className="badge badge-err">{a.error_kind}</span>
+                            )}
+                          </div>
+                          <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                            {formatTimestamp(a.attempted_at)} UTC
+                          </span>
+                        </div>
+                        {a.error_message && (
+                          <div className="mono" style={{ fontSize: 12, color: "var(--ink-err)", wordBreak: "break-word" }}>
+                            {a.error_message}
+                          </div>
+                        )}
+                        {a.response_snippet && (
+                          <div>
+                            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+                              Response body snippet (stored max 2 KB):
+                            </div>
+                            <pre className="attempt-snippet">{a.response_snippet}</pre>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              ))}
+                  );
+                })}
+              </div>
               <div
                 style={{
-                  padding: "8px 14px",
+                  padding: "8px 16px",
                   borderTop: "1px solid var(--border)",
                   background: "var(--bg-subtle)",
                   fontSize: 11,
@@ -294,7 +361,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
         </section>
       )}
 
-      {/* Raw Request Body (64 KB cap) */}
+      {/* Raw Request Body (64 KB cap + syntax highlight + line numbers) */}
       <JsonViewer
         bodyPreview={event.body_preview}
         totalBytes={event.body_size_bytes}
@@ -307,8 +374,9 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
       <section className="panel">
         <div className="section-header">
           <h2 className="section-title">Request Headers ({headerEntries.length})</h2>
-          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-            Sensitive headers redacted
+          <span className="badge">
+            <IconShield size={11} />
+            sensitive redacted
           </span>
         </div>
         {headerEntries.length === 0 ? (
@@ -337,6 +405,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
                           fontSize: 12,
                           wordBreak: "break-all",
                           color: v === "[redacted]" ? "var(--text-muted)" : undefined,
+                          fontStyle: v === "[redacted]" ? "italic" : undefined,
                         }}
                       >
                         {v}
@@ -358,6 +427,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
                       fontSize: 12,
                       wordBreak: "break-all",
                       color: v === "[redacted]" ? "var(--text-muted)" : undefined,
+                      fontStyle: v === "[redacted]" ? "italic" : undefined,
                     }}
                   >
                     {v}
