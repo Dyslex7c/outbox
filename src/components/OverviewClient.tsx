@@ -208,78 +208,58 @@ export function OverviewClient({
         </div>
       </div>
 
-      {/* System KPI Band */}
-      <section className="kpi-band" aria-label="Delivery summary">
-        <div className="kpi-cell">
-          <span className="kpi-label">Delivered</span>
-          <span className="kpi-num" style={{ color: totals.delivered > 0 ? "var(--ink-ok)" : undefined }}>
-            {totals.delivered}
-          </span>
-          <span className="kpi-sub">
-            {totalDeliveries > 0 ? `${totalDeliveries} total across ${endpoints.length} recipients` : "No deliveries yet"}
-          </span>
-        </div>
-        <div className="kpi-cell">
-          <span className="kpi-label">Retrying</span>
-          <span className="kpi-num" style={{ color: totals.retrying > 0 ? "var(--ink-warn)" : undefined }}>
-            {totals.retrying}
-          </span>
-          <span className="kpi-sub">Exponential backoff + jitter</span>
-        </div>
-        <div className="kpi-cell">
-          <span className="kpi-label">Held Back</span>
-          <span className="kpi-num" style={{ color: totals.held > 0 ? "var(--ink-err)" : undefined }}>
-            {totals.held}
-          </span>
-          <span className="kpi-sub">
-            {openOutages.length > 0
-              ? `${openOutages.length} open outage${openOutages.length === 1 ? "" : "s"}`
-              : "Awaiting no recovery"}
-          </span>
-        </div>
-        <div className="kpi-cell">
-          <span className="kpi-label">Success Rate</span>
-          <span className="kpi-num">
+      {/* Delivery Summary Strip */}
+      <section className="summary-strip" aria-label="Delivery summary">
+        <div className="summary-rate">
+          <span className="summary-rate-num">
             {deliveryRate}
             {deliveryRate !== "—" && (
-              <span style={{ fontSize: 16, color: "var(--text-muted)", marginLeft: 2 }}>%</span>
+              <span style={{ fontSize: 13, color: "var(--text-muted)", marginLeft: 1 }}>%</span>
             )}
           </span>
-          <span className="kpi-sub">
-            {endpoints.length > 0
-              ? `${healthyCount}/${endpoints.length} healthy${drainingCount > 0 ? ` · ${drainingCount} draining` : ""}`
-              : "Add recipients in Simulator"}
+          <span className="summary-rate-meta">
+            <span className="summary-rate-label">Success Rate</span>
+            <span className="mono" style={{ fontSize: 11 }}>
+              {totalDeliveries > 0
+                ? `${totals.delivered}/${totalDeliveries} delivered · ${healthyCount}/${endpoints.length} healthy${drainingCount > 0 ? ` · ${drainingCount} draining` : ""}`
+                : "No deliveries recorded"}
+            </span>
           </span>
         </div>
-        <div className="kpi-bar-row">
-          <div className="kpi-bar-track" aria-hidden="true">
-            {totalDeliveries > 0 && (
-              <>
-                <div className="progress-ok" style={{ width: `${(totals.delivered / totalDeliveries) * 100}%` }} />
-                <div className="progress-warn" style={{ width: `${(totals.retrying / totalDeliveries) * 100}%` }} />
-                <div className="progress-err" style={{ width: `${(totals.held / totalDeliveries) * 100}%` }} />
-                <div className="progress-info" style={{ width: `${(totals.inFlight / totalDeliveries) * 100}%` }} />
-              </>
-            )}
-          </div>
-          <div className="legend-row">
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "var(--ink-ok)" }} />
-              delivered {totals.delivered}
-            </span>
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "var(--ink-warn)" }} />
-              retrying {totals.retrying}
-            </span>
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "var(--ink-err)" }} />
-              held {totals.held}
-            </span>
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "var(--ink-info)" }} />
-              in-flight {totals.inFlight}
-            </span>
-          </div>
+
+        <div className="summary-bar" aria-hidden="true">
+          {totalDeliveries > 0 && (
+            <>
+              <div className="progress-ok" style={{ width: `${(totals.delivered / totalDeliveries) * 100}%` }} />
+              <div className="progress-warn" style={{ width: `${(totals.retrying / totalDeliveries) * 100}%` }} />
+              <div className="progress-err" style={{ width: `${(totals.held / totalDeliveries) * 100}%` }} />
+              <div className="progress-info" style={{ width: `${(totals.inFlight / totalDeliveries) * 100}%` }} />
+            </>
+          )}
+        </div>
+
+        <div className="summary-counts">
+          <span className="summary-stat">
+            <span className="summary-dot" style={{ background: "var(--ink-ok)" }} aria-hidden="true" />
+            <strong style={{ color: totals.delivered > 0 ? "var(--ink-ok)" : undefined }}>
+              {totals.delivered}
+            </strong>
+            <span>delivered</span>
+          </span>
+          <span className="summary-stat">
+            <span className="summary-dot" style={{ background: "var(--ink-warn)" }} aria-hidden="true" />
+            <strong style={{ color: totals.retrying > 0 ? "var(--ink-warn)" : undefined }}>
+              {totals.retrying}
+            </strong>
+            <span>retrying</span>
+          </span>
+          <span className="summary-stat">
+            <span className="summary-dot" style={{ background: "var(--ink-err)" }} aria-hidden="true" />
+            <strong style={{ color: totals.held > 0 ? "var(--ink-err)" : undefined }}>
+              {totals.held}
+            </strong>
+            <span>held</span>
+          </span>
         </div>
       </section>
 
@@ -306,7 +286,7 @@ export function OverviewClient({
                       <strong style={{ fontSize: 16 }}>{outage.endpoint_name}</strong>
                       <span className="badge badge-err">
                         <span className="badge-dot" aria-hidden="true" />
-                        open {formatDuration(liveDurationSeconds(outage))}
+                        open
                       </span>
                       <span className="badge">{outage.trigger_reason}</span>
                     </div>
@@ -445,7 +425,7 @@ export function OverviewClient({
                     <th>Recipient</th>
                     <th>Status</th>
                     <th style={{ width: 140 }}>Health Mix</th>
-                    <th className="num">p95</th>
+                    <th className="num" title="95th percentile latency of delivered (2xx) webhooks">p95 (2xx)</th>
                     <th className="num">Delivered</th>
                     <th className="num">Retrying</th>
                     <th className="num">Held</th>
@@ -536,7 +516,7 @@ export function OverviewClient({
                     />
                     <div className="mobile-row-line mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                       <span>ok {ep.delivered_count} · retry {ep.retrying_count} · held {ep.held_count}</span>
-                      <span>p95 {formatLatency(ep.p95_latency_ms)}</span>
+                      <span>p95 (2xx) {formatLatency(ep.p95_latency_ms)}</span>
                     </div>
                   </div>
                 );

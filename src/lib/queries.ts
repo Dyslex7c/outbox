@@ -696,7 +696,7 @@ export async function listEndpointsWithStats(options?: {
       COUNT(d.id) FILTER (WHERE d.status = 'pending')::text AS pending_count,
       COUNT(d.id) FILTER (WHERE d.status = 'leased')::text AS leased_count,
       percentile_cont(0.95) WITHIN GROUP (ORDER BY d.last_latency_ms)
-        FILTER (WHERE d.last_latency_ms IS NOT NULL) AS p95_latency_ms,
+        FILTER (WHERE d.last_latency_ms IS NOT NULL AND d.status = 'delivered') AS p95_latency_ms,
       MAX(d.delivered_at) AS last_delivered_at,
       ARRAY(
         SELECT s.source_id::text FROM subscriptions s WHERE s.endpoint_id = e.id ORDER BY s.source_id

@@ -12,6 +12,7 @@ import {
   IconCopy,
   IconPlay,
   IconPlus,
+  IconRefresh,
   IconShield,
   IconSimulator,
   ProviderMonogram,
@@ -190,7 +191,7 @@ export function SimulatorClient({
     }
   }, [burstBatchId]);
 
-  const { lastUpdated, markUpdated } = usePolling(refresh, burstRunning ? 1000 : 2500);
+  const { lastUpdated, markUpdated } = usePolling(refresh, burstRunning ? 1000 : 3000);
 
   async function flipMode(endpointId: string, mode: SimulatorMode) {
     setFlippingId(endpointId);
@@ -389,8 +390,16 @@ export function SimulatorClient({
         <div className="poll-meta">
           <span className="poll-pill">
             <span className="poll-dot" aria-hidden="true" />
-            Live {burstRunning ? "1s" : "2.5s"}{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
+            Live {burstRunning ? "1s" : "3s"}{lastUpdated ? ` · ${lastUpdated} UTC` : ""}
           </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void refresh().then(markUpdated)}
+          >
+            <IconRefresh size={12} />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
@@ -579,11 +588,25 @@ export function SimulatorClient({
                     <span>ok {ep.delivered_count} · retry {ep.retrying_count} · held {ep.held_count}</span>
                     <span>p95 {formatLatency(ep.p95_latency_ms)}</span>
                   </div>
-                  {ep.open_outage_id && (
+                  {ep.open_outage_id ? (
                     <Link href="/" className="btn btn-sm btn-danger" style={{ marginTop: "auto" }}>
                       <span>View open outage</span>
                       <IconArrowRight size={12} />
                     </Link>
+                  ) : (
+                    <div
+                      className="mono"
+                      style={{
+                        marginTop: "auto",
+                        minHeight: 28,
+                        display: "flex",
+                        alignItems: "center",
+                        fontSize: 11,
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      No active outage
+                    </div>
                   )}
                 </div>
               );
@@ -650,7 +673,7 @@ export function SimulatorClient({
                       )}
                     </div>
                     <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                      {s.event_count} events · {s.subscribed_endpoint_ids.length} subscribers
+                      {s.event_count} {s.event_count === 1 ? "event" : "events"} · {s.subscribed_endpoint_ids.length} {s.subscribed_endpoint_ids.length === 1 ? "subscriber" : "subscribers"}
                     </span>
                   </div>
                   <div className="endpoint-url-bar">

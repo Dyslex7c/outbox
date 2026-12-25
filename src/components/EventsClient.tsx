@@ -388,7 +388,7 @@ export function EventsClient({
             </select>
           </div>
 
-          <div className="field">
+          <div className="field filter-window">
             <label htmlFor="ev-window" className="field-label">Window</label>
             <select
               id="ev-window"
