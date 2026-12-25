@@ -436,6 +436,11 @@ textarea {
   vertical-align: middle;
 }
 
+.data-table th.num,
+.data-table td.num {
+  text-align: right;
+}
+
 .data-table tbody tr:last-child td {
   border-bottom: none;
 }
@@ -581,7 +586,6 @@ textarea {
   gap: 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
-  cursor: pointer;
   background: var(--bg-surface);
 }
 
@@ -595,6 +599,22 @@ textarea {
 
 .fanout-row-active {
   background: var(--bg-subtle);
+}
+
+.fanout-select {
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+
+.fanout-select:focus-visible {
+  outline: 1px solid var(--text);
+  outline-offset: 4px;
+  border-radius: 2px;
 }
 
 .tabs {
@@ -681,19 +701,22 @@ textarea {
   color: var(--text);
 }
 
-.seg-btn-ok {
+.seg-btn-ok,
+.seg-btn-ok:hover:not(:disabled) {
   background: var(--bg-ok);
   color: var(--ink-ok);
   font-weight: 600;
 }
 
-.seg-btn-warn {
+.seg-btn-warn,
+.seg-btn-warn:hover:not(:disabled) {
   background: var(--bg-warn);
   color: var(--ink-warn);
   font-weight: 600;
 }
 
-.seg-btn-err {
+.seg-btn-err,
+.seg-btn-err:hover:not(:disabled) {
   background: var(--bg-err);
   color: var(--ink-err);
   font-weight: 600;
@@ -778,17 +801,18 @@ textarea {
   white-space: nowrap;
 }
 
-.mobile-only {
+.mobile-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile-only,
+.mobile-only.mobile-list {
   display: none;
 }
 
 .desktop-only {
   display: block;
-}
-
-.mobile-list {
-  display: flex;
-  flex-direction: column;
 }
 
 .mobile-row {
@@ -932,6 +956,10 @@ textarea {
 
   .mobile-only {
     display: block;
+  }
+
+  .mobile-only.mobile-list {
+    display: flex;
   }
 
   .btn {

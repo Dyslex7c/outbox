@@ -187,18 +187,14 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
               return (
                 <div
                   key={d.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setSelectedDeliveryId(d.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setSelectedDeliveryId(d.id);
-                    }
-                  }}
                   className={`fanout-row${isSelected ? " fanout-row-active" : ""}`}
                 >
-                  <div style={{ minWidth: 0 }}>
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    className="fanout-select"
+                    onClick={() => setSelectedDeliveryId(d.id)}
+                  >
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <strong style={{ fontSize: 13 }}>{d.endpoint_name}</strong>
                       <DeliveryStatusBadge status={d.status} />
@@ -209,7 +205,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
                     <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)", wordBreak: "break-all" }}>
                       {d.endpoint_url}
                     </div>
-                  </div>
+                  </button>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                     <span className="mono" style={{ fontSize: 12 }}>
                       <HttpStatusText code={d.last_http_status} /> · {formatLatency(d.last_latency_ms)}
@@ -218,10 +214,7 @@ export function EventDetailClient({ initialEvent }: { initialEvent: EventDetail 
                       type="button"
                       className="btn btn-sm"
                       disabled={replaying !== null}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void replayIds([d.id], d.id);
-                      }}
+                      onClick={() => void replayIds([d.id], d.id)}
                     >
                       {replaying === d.id ? "Queueing..." : "Re-deliver"}
                     </button>

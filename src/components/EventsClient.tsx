@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   DeliveryListItem,
   EndpointWithStats,
@@ -53,6 +53,17 @@ export function EventsClient({
   const [replaying, setReplaying] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!confirmAll) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setConfirmAll(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmAll]);
 
   const currentCursor = cursorStack[cursorStack.length - 1] ?? null;
 
@@ -284,7 +295,7 @@ export function EventsClient({
               id="ev-q"
               type="search"
               className="input mono"
-              placeholder="Event ID, external ID, customer, type"
+              placeholder="ID, customer, or event type"
               value={filters.q}
               onChange={(e) => setFilters((p) => ({ ...p, q: e.target.value }))}
             />
@@ -457,13 +468,13 @@ export function EventsClient({
                     </th>
                     <th>Status</th>
                     <th>HTTP</th>
-                    <th>Latency</th>
+                    <th className="num">Latency</th>
                     <th>Event</th>
                     <th>Source</th>
                     <th>Recipient</th>
                     <th>Customer</th>
-                    <th>Attempts</th>
-                    <th>Time</th>
+                    <th className="num">Attempts</th>
+                    <th className="num">Time</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -479,7 +490,7 @@ export function EventsClient({
                       </td>
                       <td><DeliveryStatusBadge status={item.status} /></td>
                       <td><HttpStatusText code={item.last_http_status} /></td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono num" style={{ fontSize: 12 }}>
                         {formatLatency(item.last_latency_ms)}
                       </td>
                       <td>
@@ -503,10 +514,10 @@ export function EventsClient({
                       <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                         {item.customer_key || "—"}
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono num" style={{ fontSize: 12 }}>
                         {item.attempt_count}
                       </td>
-                      <td className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      <td className="mono num" style={{ fontSize: 12, color: "var(--text-muted)" }}>
                         {formatShortTime(item.created_at)}
                       </td>
                     </tr>

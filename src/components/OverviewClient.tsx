@@ -145,7 +145,10 @@ export function OverviewClient({
   }
 
   const healthyCount = endpoints.filter(
-    (e) => e.enabled && !e.open_outage_id,
+    (e) => e.enabled && !e.open_outage_id && !e.recovery_mode,
+  ).length;
+  const drainingCount = endpoints.filter(
+    (e) => e.enabled && !e.open_outage_id && e.recovery_mode,
   ).length;
 
   return (
@@ -282,7 +285,7 @@ export function OverviewClient({
             <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
               No active outages.{" "}
               {endpoints.length > 0
-                ? `${healthyCount} of ${endpoints.length} recipients healthy.`
+                ? `${healthyCount} of ${endpoints.length} recipients healthy${drainingCount > 0 ? ` · ${drainingCount} draining` : ""}.`
                 : "No recipients configured yet."}
             </span>
           </div>
@@ -327,11 +330,11 @@ export function OverviewClient({
                   <tr>
                     <th>Recipient</th>
                     <th>Status</th>
-                    <th>p95</th>
-                    <th>Delivered</th>
-                    <th>Retrying</th>
-                    <th>Held</th>
-                    <th>Last 2xx</th>
+                    <th className="num">p95</th>
+                    <th className="num">Delivered</th>
+                    <th className="num">Retrying</th>
+                    <th className="num">Held</th>
+                    <th className="num">Last 2xx</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -351,13 +354,13 @@ export function OverviewClient({
                           simulatorMode={ep.simulator_mode}
                         />
                       </td>
-                      <td className="mono">{formatLatency(ep.p95_latency_ms)}</td>
-                      <td className="mono">{ep.delivered_count}</td>
-                      <td className="mono">{ep.retrying_count}</td>
-                      <td className="mono" style={{ color: ep.held_count > 0 ? "var(--ink-err)" : undefined }}>
+                      <td className="mono num">{formatLatency(ep.p95_latency_ms)}</td>
+                      <td className="mono num">{ep.delivered_count}</td>
+                      <td className="mono num">{ep.retrying_count}</td>
+                      <td className="mono num" style={{ color: ep.held_count > 0 ? "var(--ink-err)" : undefined }}>
                         {ep.held_count}
                       </td>
-                      <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                      <td className="mono num" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                         {formatShortTime(ep.last_delivered_at)}
                       </td>
                     </tr>
@@ -417,8 +420,8 @@ export function OverviewClient({
                     <th>Source</th>
                     <th>Recipient</th>
                     <th>Customer</th>
-                    <th>Attempts</th>
-                    <th>Time</th>
+                    <th className="num">Attempts</th>
+                    <th className="num">Time</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -438,10 +441,10 @@ export function OverviewClient({
                       <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                         {item.customer_key || "—"}
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono num" style={{ fontSize: 12 }}>
                         {item.attempt_count}
                       </td>
-                      <td className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      <td className="mono num" style={{ fontSize: 12, color: "var(--text-muted)" }}>
                         {formatShortTime(item.created_at)}
                       </td>
                     </tr>

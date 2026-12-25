@@ -515,6 +515,7 @@ export function SimulatorClient({
                         <button
                           key={m.value}
                           type="button"
+                          aria-pressed={active}
                           disabled={flippingId === ep.id}
                           className={`seg-btn${active ? ` ${m.activeCls}` : ""}`}
                           onClick={() => void flipMode(ep.id, m.value)}

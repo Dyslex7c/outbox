@@ -1,9 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { formatBytes } from "./format";
 
 type ViewMode = "pretty" | "raw" | "wrap";
+const VIEW_MODES: ViewMode[] = ["pretty", "raw", "wrap"];
+const VIEW_LABELS: Record<ViewMode, string> = {
+  pretty: "Pretty",
+  raw: "Raw",
+  wrap: "Wrap",
+};
 
 export function JsonViewer({
   bodyPreview,
@@ -20,6 +26,7 @@ export function JsonViewer({
 }) {
   const [mode, setMode] = useState<ViewMode>("pretty");
   const [copied, setCopied] = useState(false);
+  const tabRefs = useRef<Partial<Record<ViewMode, HTMLButtonElement | null>>>({});
 
   const prettyText = useMemo(() => {
     if (truncated || !isValidJson) return bodyPreview;
@@ -32,6 +39,19 @@ export function JsonViewer({
 
   const rendered =
     mode === "pretty" ? prettyText : bodyPreview;
+
+  function onTabKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, idx: number) {
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % VIEW_MODES.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + VIEW_MODES.length) % VIEW_MODES.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = VIEW_MODES.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const nextMode = VIEW_MODES[nextIdx];
+    setMode(nextMode);
+    tabRefs.current[nextMode]?.focus();
+  }
 
   async function handleCopy() {
     try {
@@ -62,33 +82,23 @@ export function JsonViewer({
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <div className="tabs" role="tablist" aria-label="JSON view mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "pretty"}
-              className={`tab-btn${mode === "pretty" ? " tab-btn-active" : ""}`}
-              onClick={() => setMode("pretty")}
-            >
-              Pretty
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "raw"}
-              className={`tab-btn${mode === "raw" ? " tab-btn-active" : ""}`}
-              onClick={() => setMode("raw")}
-            >
-              Raw
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "wrap"}
-              className={`tab-btn${mode === "wrap" ? " tab-btn-active" : ""}`}
-              onClick={() => setMode("wrap")}
-            >
-              Wrap
-            </button>
+            {VIEW_MODES.map((m, idx) => (
+              <button
+                key={m}
+                ref={(el) => {
+                  tabRefs.current[m] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                tabIndex={mode === m ? 0 : -1}
+                className={`tab-btn${mode === m ? " tab-btn-active" : ""}`}
+                onClick={() => setMode(m)}
+                onKeyDown={(e) => onTabKeyDown(e, idx)}
+              >
+                {VIEW_LABELS[m]}
+              </button>
+            ))}
           </div>
           <button type="button" className="btn btn-sm" onClick={handleCopy}>
             {copied ? "Copied" : "Copy"}
